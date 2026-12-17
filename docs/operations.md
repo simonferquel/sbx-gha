@@ -32,7 +32,8 @@ installation ID come from the configuration, and the private key is read from th
 ### GitHub permissions
 
 The permissions below come from GitHub's documentation of how Actions Runner Controller authenticates
-to the scale set API, which uses the same API. They have not been checked against this controller yet.
+to the scale set API, which uses the same API. Only the last entry below, the fine-grained personal access
+token on a repository, has been checked against this controller.
 
 - GitHub App on a repository: repository permission Administration (read and write) and Metadata (read),
   plus the organization permission Self-hosted runners (read and write).
@@ -42,6 +43,14 @@ to the scale set API, which uses the same API. They have not been checked agains
 - Classic personal access token: the `repo` scope for a repository, `admin:org` for an organization.
 - Fine-grained personal access token: Administration (read and write) for a repository; Administration
   (read) and Self-hosted runners (read and write) for an organization.
+
+Observed on 2026-12-17, on one account: a fine-grained personal access token limited to one private
+repository, with the repository permissions Administration (read and write) and Actions (read and write),
+was enough for the controller to look up and create the scale set, open the message session, and create
+and remove just-in-time runners, and for the [end-to-end test](development.md#end-to-end-test) to delete
+the scale set. The test itself also uses the Actions permission to dispatch workflows and cancel runs, so
+this does not show whether the controller needs it. Organization and enterprise scopes, and GitHub Apps,
+have not been exercised.
 
 ### Docker credentials
 
@@ -163,5 +172,3 @@ time limit deletes them, and the scale sets stay in place.
   open on the service. This has not been tested; the retry with a delay is the expected recovery.
 - The HTTP endpoints have no TLS and no authentication, and `/readyz` reports on the listeners only: it
   does not tell whether sandboxes can be created.
-- No end-to-end test of the command exists yet: it needs a GitHub repository where runners can be
-  registered.

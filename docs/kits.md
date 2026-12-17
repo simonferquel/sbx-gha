@@ -16,8 +16,8 @@ name (`runner-`) so that other kits can share the repository later; each form ha
 A pool that needs reproducible sandboxes should reference the immutable tag or an image digest.
 
 **The kit has been exercised on a real cloud sandbox only as far as listed in
-[Checked on a cloud sandbox](#checked-on-a-cloud-sandbox), and no job has run on it yet; this page will be
-updated when one has.**
+[Checked on a cloud sandbox](#checked-on-a-cloud-sandbox): jobs ran on it through the
+[end-to-end test](development.md#end-to-end-test), the first time on 2026-12-17.**
 
 ## Base runner kit
 
@@ -120,6 +120,12 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
   present, `config.sh --version` and `run.sh --version` reported 2.339.1, the bundled Node runtime reached
   HTTPS hosts, the Docker client and server both answered with version 29.10.2, and `github.com` and the
   GitHub Actions service hosts were reachable.
+- Real jobs ran on the kit, observed on 2026-12-17 on one Docker cloud account by the
+  [end-to-end test](development.md#end-to-end-test): a runner started by the controller registered with the
+  scale set, took a job and reported its result, and the sandbox was deleted afterwards. In the job the
+  user was `agent` in the groups `sudo` and `docker`, `docker run --rm hello-world` pulled and ran the image,
+  `docker build` of a two-line Dockerfile (`FROM busybox`, `RUN echo built`) succeeded, and `sudo -n true`
+  succeeded. Two jobs dispatched at the same time ran on two runners in two sandboxes.
 - Docker works in the runner kit without any extra kit. A kit that declares `dockerd@1` as required is
   refused at creation with `KIT_ADMISSION_REJECTED`; declared as optional, or not declared, it is accepted.
   Never declare it as required.
@@ -134,11 +140,9 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
 
 ## Not yet verified
 
-- A real job run on the kit: no runner has registered and executed a job in a sandbox made from it.
-- Docker on the runner kit itself was only checked as far as the client and server versions: no
-  `docker run` or build.
 - Architectures other than amd64.
-- Whether the runner's .NET runtime and its bundled Node runtime trust the sandbox's proxy CA.
+- Whether the bundled Node runtime of the runner trusts the sandbox's proxy CA: the end-to-end job ran
+  shell steps only, no JavaScript action.
 - Whether processes the controller starts in the sandbox inherit the image's `ENV` (the Go example relies on it for `PATH`).
 - The publish workflow, which has not run yet.
 

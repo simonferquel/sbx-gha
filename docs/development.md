@@ -35,6 +35,7 @@ part of `make verify`; see [kits.md](kits.md#building-and-validating-locally).
 | `internal/controller/` | The composition behind `sbx-gha run`: credentials, one supervised listener per pool, backoff, shutdown, secret redaction in logs, the health and metrics endpoints |
 | `internal/metrics/` | The Prometheus registry and the collector that reads the pools at scrape time; the only package that imports Prometheus |
 | `internal/scaler/` | The scaling logic of one pool on top of `github.com/actions/scaleset`, against interfaces for the sandbox side |
+| `internal/e2e/` | The end-to-end test (build tag `e2e`): the controller binary, a private GitHub repository and the sandbox service; `testdata/job.yml` is a copy of the workflow it dispatches |
 | `internal/configdoc/` | The generator of `docs/configuration.md`, run by `make docs`, with its drift test |
 | `examples/` | Example configuration, loaded by a test |
 | `internal/docscheck/` | The documentation check run by `go test`: relative links resolve and `docs/` matches the map in `AGENTS.md` |
@@ -43,6 +44,7 @@ part of `make verify`; see [kits.md](kits.md#building-and-validating-locally).
 | `.github/workflows/ci.yml` | The CI workflow |
 | `.github/workflows/kits.yml` | Builds, validates and publishes the kits |
 | `.github/workflows/cloud-tests.yml` | The cloud tests workflow |
+| `.github/workflows/e2e.yml` | The end-to-end test workflow |
 | `.golangci.yml` | Linter configuration |
 
 The documentation check run by `make test` understands inline Markdown links only (link text in square brackets followed by the target in parentheses), not reference-style links.
@@ -87,3 +89,72 @@ Lint and vet skip tagged files unless given the tag: use `go vet -tags cloud` an
 `.github/workflows/cloud-tests.yml` runs them on pull requests that change `internal/provisioner/`, `go.mod`, `go.sum` or the workflow itself, with the
 repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, and finishes with `TestCloudCleanup`. A newer push to a pull request cancels its older run; a cancelled run leaves its sandboxes to their time limit, 10 minutes at most. Runs of different pull requests may overlap. A pull request from
 a fork has no access to the secrets: the workflow then skips the tests and says so in a notice.
+
+## End-to-end test
+
+`internal/e2e` runs the whole chain for real: the `sbx-gha` binary starts one pool on the private repository
+`simonferquel-clanker/sbx-gha-e2e`, a workflow job dispatched there runs on a sandbox runner made from
+`docker.io/simonferquel/sbx-gha:runner-latest`, and the controller scales and cleans up as designed.
+The package has the build tag `e2e`, so `make test` does not run it, except the parser of the controller log,
+which has no tag.
+
+The test (`TestEndToEnd`) does the following, with a pool `e2e-<run id>` of size `small`, 0 to 2 runners
+and a `jobTimeout` of 10 minutes:
+
+1. Starts `sbx-gha run` and waits for the `pool started` log line. A GitHub token that cannot create the
+   scale set shows up here as the `pool listener stopped, restarting` warning, and the test fails with its error.
+2. Dispatches the workflow `job.yml` of the end-to-end repository with the pool name as `runs-on` and a unique
+   run name, finds the run by that name and waits for it, at most 8 minutes. The job prints `uname -a`,
+   `id` and the runner name, runs `docker run --rm hello-world` and `docker build`, and calls `sudo -n true`.
+   The run must conclude with `success`.
+3. Requires exactly one runner to have been started for the job, the one the job ran on, its sandbox to be
+   gone soon after, and no sandbox of the pool to remain 60 seconds after the job completed.
+4. Dispatches two jobs at once and requires two successful runs on two distinct runners, with the same
+   sandbox checks.
+5. Sends SIGTERM and requires exit code 0 within 60 seconds.
+
+`job.yml` lives on the `main` branch of the end-to-end repository, which is private; `internal/e2e/testdata/job.yml`
+is a copy for reviewers, and the two must stay identical.
+
+### Guard rails
+
+- At most 2 runners and sandboxes of a run alive at once, all of size `small`, each with the 10 minute sandbox time limit.
+  The test has a budget of 13 minutes, and the workflow step 15.
+- The only GitHub repository the test registers runners on, or creates a scale set on, is the end-to-end repository.
+- The Docker account has many other sandboxes. The test deletes a sandbox only when its display name is the pool name
+  of the run followed by a dash and 8 hexadecimal characters and, after a refresh, its label `sbx-gha-pool` is the
+  pool name.
+- Cleanup runs at the end of the test and again in `TestEndToEndCleanup`, which a workflow step with `if: always()` runs:
+  it cancels the workflow runs of the pool, deletes its sandboxes, removes its runners and deletes its scale set.
+  The controller never deletes a scale set, so the test must.
+- Logs are public in CI. The controller redacts the three credentials, the test logs no environment, header or request
+  dump, and the job prints nothing secret. The secrets reach only the steps that need them.
+
+### Running it by hand
+
+It needs the three variables of [operations](operations.md#credentials) for an account that can use the end-to-end repository:
+`SBX_GHA_DOCKER_USERNAME`, `SBX_GHA_DOCKER_PAT` and `SBX_GHA_GITHUB_TOKEN`, a fine-grained token limited to that repository with
+Administration and Actions read and write. The tests skip themselves when one is empty.
+
+```sh
+go test -tags e2e -count=1 -timeout 14m -v -run '^TestEndToEnd$' ./internal/e2e/
+```
+
+The test builds the binary, unless `SBX_GHA_E2E_BINARY` names one. Outside CI the run is named `local-<unix time>`, printed at
+the start of the log. After an interrupted local run, clean up with that name:
+
+```sh
+SBX_GHA_E2E_RUN_ID=local-1781000000 go test -tags e2e -count=1 -run '^TestEndToEndCleanup$' ./internal/e2e/
+```
+
+Lint and vet skip tagged files unless given the tag: use `go vet -tags e2e` and `golangci-lint run --build-tags e2e`.
+
+### In CI
+
+`.github/workflows/e2e.yml` runs on pull requests that change `cmd/`, `internal/`, `kits/`, `go.mod`, `go.sum` or the workflow,
+and on manual dispatch. It has read-only repository permissions. The secrets `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and
+`E2E_GITHUB_TOKEN` are given as `SBX_GHA_DOCKER_USERNAME`, `SBX_GHA_DOCKER_PAT` and `SBX_GHA_GITHUB_TOKEN` to the steps that run the test
+and the cleanup, never to the whole job. A pull request from a fork has no access to them: the workflow then skips and says so in a notice.
+The concurrency group is the branch, so a pull request never has two runs at once: a newer push cancels the older run, and the
+cleanup step of the cancelled run still executes. The run id and attempt of the workflow name the pool, so runs of different
+pull requests do not touch each other's resources.
