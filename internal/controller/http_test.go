@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/actions/scaleset"
 	"github.com/actions/scaleset/listener"
 
 	"github.com/simonferquel/sbx-gha/internal/metrics"
@@ -175,8 +176,15 @@ func TestHealthzAnswersOKWhileNoPoolListens(t *testing.T) {
 
 func TestMetricsReportThePoolsRunners(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newHarness(2, testPool("a", 2))
-		h.listen = scaleOnceThenBlock
+		h := newHarness(2, testPool("a", 1))
+		h.listen = func(_ string, _ int, ctx context.Context, sc listener.Scaler) error {
+			msg := &scaleset.RunnerScaleSetMessage{Statistics: &scaleset.RunnerScaleSetStatistic{TotalAssignedJobs: 1}}
+			if err := sc.Scale(ctx, msg); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		_, get := h.serveOnPipe()
 		stop := h.start()
 		defer stop()
@@ -189,7 +197,8 @@ func TestMetricsReportThePoolsRunners(t *testing.T) {
 		}
 		for _, line := range []string{
 			`sbx_gha_pool_runners{pool="a",state="idle"} 2`,
-			`sbx_gha_pool_runners_min{pool="a"} 2`,
+			`sbx_gha_pool_assigned_jobs{pool="a"} 1`,
+			`sbx_gha_pool_runners_min{pool="a"} 1`,
 			`sbx_gha_pool_runners_max{pool="a"} 3`,
 			`sbx_gha_runner_starts_total{pool="a",result="success"} 2`,
 			`sbx_gha_build_info{commit="abc",version="test"} 1`,
@@ -197,6 +206,20 @@ func TestMetricsReportThePoolsRunners(t *testing.T) {
 			if !strings.Contains(exposition, line+"\n") {
 				t.Errorf("/metrics lacks %q", line)
 			}
+		}
+	})
+}
+
+func TestUnknownPathAnswersNotFound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(2, testPool("a", 0))
+		_, get := h.serveOnPipe()
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+
+		if status, _ := get("/nope"); status != http.StatusNotFound {
+			t.Errorf("GET /nope = %d, want 404", status)
 		}
 	})
 }
@@ -254,8 +277,10 @@ func TestShutdownKeepsHealthzAnsweringUntilThePoolsAreDown(t *testing.T) {
 		go func() { stop(); close(done) }()
 		synctest.Wait()
 
+		if status, body := get("/healthz"); status != http.StatusOK || body != "ok\n" {
+			t.Errorf("during shutdown: /healthz = %d %q, want 200 ok", status, body)
+		}
 		status, body := get("/readyz")
-
 		if status != http.StatusServiceUnavailable || !slices.Equal(notListening(body), []string{"a"}) {
 			t.Errorf("during shutdown: /readyz = %d %q, want 503 naming a", status, body)
 		}

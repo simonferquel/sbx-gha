@@ -15,6 +15,8 @@ import (
 
 const (
 	httpReadHeaderTimeout = 5 * time.Second
+	httpReadTimeout       = 10 * time.Second
+	httpIdleTimeout       = 60 * time.Second
 	httpShutdownTimeout   = 5 * time.Second
 )
 
@@ -61,7 +63,7 @@ func serveHTTP(listener net.Listener, supervisors []*supervisor, registry *metri
 	})
 	mux.Handle("GET /metrics", registry.Handler())
 
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: httpReadHeaderTimeout}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: httpReadHeaderTimeout, ReadTimeout: httpReadTimeout, IdleTimeout: httpIdleTimeout}
 	served := make(chan struct{})
 	go func() {
 		defer close(served)

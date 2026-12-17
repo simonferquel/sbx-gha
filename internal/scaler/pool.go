@@ -315,8 +315,9 @@ func (p *Pool) start(r *runner) {
 		p.forgetFailedStart(r)
 		return
 	}
-	p.registerStarted(r, runnerID, instance)
-	p.cfg.Observer.RunnerStarted(time.Since(decidedAt))
+	if p.registerStarted(r, runnerID, instance) {
+		p.cfg.Observer.RunnerStarted(time.Since(decidedAt))
+	}
 }
 
 // create returns the runner ID even when the start fails, so that the registration can be removed.
@@ -357,11 +358,12 @@ func (p *Pool) forgetFailedStart(r *runner) {
 	p.evaluateLocked()
 }
 
-func (p *Pool) registerStarted(r *runner, runnerID int64, instance Instance) {
+// registerStarted reports whether the runner was registered, which it is not once the pool is closed.
+func (p *Pool) registerStarted(r *runner, runnerID int64, instance Instance) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return
+		return false
 	}
 	r.id = runnerID
 	r.instance = instance
@@ -375,6 +377,7 @@ func (p *Pool) registerStarted(r *runner, runnerID int64, instance Instance) {
 	p.wg.Add(1)
 	go p.watch(r)
 	p.evaluateLocked()
+	return true
 }
 
 func (p *Pool) watch(r *runner) {

@@ -184,3 +184,17 @@ func TestNilObserverIsAccepted(t *testing.T) {
 		synctest.Wait()
 	})
 }
+
+func TestRegisterStartedRefusesARunnerOfAClosedPool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		if !h.pool.registerStarted(&runner{name: "linux-1", state: runnerStarting}, 1, &fakeInstance{exited: make(chan struct{}), events: h.events}) {
+			t.Fatal("registerStarted refused a runner of an open pool")
+		}
+		_ = h.pool.Shutdown(t.Context())
+
+		if h.pool.registerStarted(&runner{name: "linux-2", state: runnerStarting}, 2, nil) {
+			t.Error("registerStarted accepted a runner of a closed pool, so its start would be counted as a success")
+		}
+	})
+}

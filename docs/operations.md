@@ -65,7 +65,7 @@ scaler and the provisioner, and one line at shutdown.
 Any other value is a usage error: the command prints the problem and the usage, and exits with code 2.
 The redaction of credentials described above applies to both formats.
 
-The message listener of the GitHub library logs once per long poll, which is every few seconds per pool.
+The message listener of the GitHub library logs once per long poll, and a poll can last up to two minutes (`MessagePollTimeout` of the library).
 Those lines are shown only at `--log-level debug`; they carry the number of the last message and the
 number of assigned jobs, and are still labelled `level=INFO` in the output.
 
