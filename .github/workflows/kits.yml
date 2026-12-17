@@ -1,0 +1,104 @@
+name: Kits
+
+on:
+  pull_request:
+    paths:
+      - kits/**
+      - Makefile
+      - .github/workflows/kits.yml
+  push:
+    branches: [main]
+    paths:
+      - kits/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KIT_TCK_VERSION: v3.0.0-m.14
+  KIT_REPOSITORY: docker.io/simonferquel/sbx-gha
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            tck_sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            tck_sha256: 9767495b7e72753c740d74ec287d3a22ca0cb9ca0d7024e651325c2d5e0456ab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: kit-builder
+      - uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7 # v3.0.0-m.14
+        with:
+          version: ${{ env.KIT_TCK_VERSION }}
+          sha256: ${{ matrix.tck_sha256 }}
+      - name: Build both kits
+        run: make kits KIT_PLATFORM=linux/${{ matrix.arch }}
+      - name: Validate both kits with kit-tck
+        run: make kits-validate
+      - name: Smoke-test the runner image
+        run: make kits-smoke
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: kits-publish
+      cancel-in-progress: false
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - name: Require Docker Hub credentials
+        run: |
+          missing=0
+          for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set; cannot publish the kits."
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: kit-builder
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+      - uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7 # v3.0.0-m.14
+        with:
+          version: ${{ env.KIT_TCK_VERSION }}
+          sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
+      - name: Push and validate each kit
+        run: |
+          set -euo pipefail
+          for kit in runner dockerd; do
+            descriptor="kits/$kit/$kit.yaml"
+            if [ "$kit" = runner ]; then
+              version=$(yq '.args.runnerVersion.default' "$descriptor")
+            else
+              version=$(yq '.version' "$descriptor")
+            fi
+            docker buildx build --builder kit-builder "kits/$kit" -f "$descriptor" \
+              --platform linux/amd64,linux/arm64 --provenance=mode=min --push \
+              --metadata-file "$RUNNER_TEMP/$kit-metadata.json" \
+              -t "$KIT_REPOSITORY:$kit-$version" -t "$KIT_REPOSITORY:$kit-latest"
+            digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/$kit-metadata.json")
+            kit-tck validate "$KIT_REPOSITORY@$digest"
+          done

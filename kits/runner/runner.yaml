@@ -1,0 +1,57 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: workload
+displayName: sbx-gha base runner
+description: >-
+  An Ubuntu 24.04 workload with the GitHub Actions runner unpacked in
+  /home/agent/actions-runner, Docker Engine, Buildx and Compose, and
+  passwordless sudo for the agent user. The runner is started by the
+  sbx-gha controller, not by the kit.
+sourceUrl: https://github.com/simonferquel/sbx-gha
+licenses:
+  - Apache-2.0
+
+# The runner release is pinned here and nowhere else. To bump it, change the
+# three defaults together; the sha256 values come from the release notes.
+args:
+  runnerVersion:
+    description: GitHub Actions runner release to install.
+    default: "2.339.1"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    buildArg: RUNNER_VERSION
+  runnerSha256Amd64:
+    description: sha256 of the linux-x64 runner tarball.
+    default: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+    pattern: '^[0-9a-f]{64}$'
+    buildArg: RUNNER_SHA256_AMD64
+  runnerSha256Arm64:
+    description: sha256 of the linux-arm64 runner tarball.
+    default: e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0690f49d0
+    pattern: '^[0-9a-f]{64}$'
+    buildArg: RUNNER_SHA256_ARM64
+
+version: ${{ kit.args.runnerVersion }}
+provides:
+  - sbx-gha-runner@${{ kit.args.runnerVersion }}
+
+providesFrom:
+  bash: /usr/bin/bash
+  curl: /usr/bin/curl
+  docker: /usr/bin/docker
+  docker-buildx: /usr/libexec/docker/cli-plugins/docker-buildx
+  docker-compose: /usr/libexec/docker/cli-plugins/docker-compose
+  docker-engine: /usr/bin/dockerd
+  git: /usr/bin/git
+
+capabilities:
+  - type: com.docker.sandbox/sbx@1
+
+  - type: com.docker.sandbox/long-running@1
+    description: The runner is started by the controller with no interactive session attached.
+
+  # CI jobs reach arbitrary hosts, so the runtime policy allows all egress.
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - "**"
