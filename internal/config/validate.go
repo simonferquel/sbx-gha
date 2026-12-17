@@ -78,6 +78,9 @@ func validateURL(raw string) error {
 
 func (pool Pool) validate(path string, p *problems) {
 	validateToken(path+".name", pool.Name, p)
+	if len(pool.Name) > MaxPoolNameLength {
+		p.add(path+".name", "must be at most %d characters, got %d", MaxPoolNameLength, len(pool.Name))
+	}
 	for i, label := range pool.Labels {
 		validateToken(fmt.Sprintf("%s.labels[%d]", path, i), label, p)
 	}

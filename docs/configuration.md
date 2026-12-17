@@ -53,7 +53,7 @@ A set of runners built from the same kits. Jobs select it through runs-on.
 
 | Field | Type | Required or default | Description |
 |-------|------|---------------------|-------------|
-| `name` | string | required | Identifies the pool and is the name to use in runs-on. It must be unique and contain no whitespace. |
+| `name` | string | required | Identifies the pool and is the name to use in runs-on. It must be unique, contain no whitespace and be at most 54 characters long. |
 | `labels` | list of string | optional | Extra labels carried by the runners of the pool. They must not be empty or contain whitespace. |
 | `kits` | list of object | required | Sandbox kits installed in each runner sandbox, from 1 to 16, with distinct references. |
 | `size` | string | optional | Sandbox size preset: micro, small, medium, large, xl or xxl. When absent, the sandbox service default applies. |
