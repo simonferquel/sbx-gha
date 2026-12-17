@@ -85,6 +85,13 @@ Adoption and orphan cleanup log these lines, each with the pool name:
   taken over.
 - `deleted a runner left by an earlier controller`, with the runner, the sandbox and the reason
   (`runner process not running` or `not registered on GitHub`).
+- `runner has a job, keeping its sandbox`, with the runner and the sandbox: GitHub refused to remove the
+  registration of a runner that was found by the adoption or the orphan cleanup, so its sandbox is kept
+  and examined again by the next orphan pass.
+- A warning `the registration of a runner belongs to another scale set`, with the runner, the sandbox and the two
+  scale set IDs: the sandbox and the registration are left alone.
+- A warning `some existing runners could not be examined`, with the error naming them: adoption gave up
+  on them after three attempts and the pool started.
 - `deleted orphan sandbox`, with the runner, the sandbox and its age: a sandbox that no runner of the pool
   tracked for more than 15 minutes. No line is logged by a pass that finds none.
 - Warnings when the sandbox listing, a registration lookup or a deletion fails during these steps; the
@@ -148,7 +155,9 @@ Before its listener first starts, a pool adopts the runners that an earlier cont
 [architecture](architecture.md#state)). If the sandbox listing or a lookup on GitHub fails, the log
 shows `pool listener stopped, restarting` with an error beginning `adopt existing runners`, and the pool
 retries with the delay above without starting its listener, so it starts no runner until adoption has
-succeeded once. Other pools are not affected.
+succeeded once. A listing that fails is retried without limit. A failure on some runners only, such as a
+lookup on GitHub that keeps failing for one runner name, is retried up to the third attempt, which logs
+`some existing runners could not be examined` and lets the pool start. Other pools are not affected.
 
 A GitHub credential that is wrong or lacks a permission does not stop the controller: the first call
 to GitHub fails and is retried with that delay, with the error in the logs.
@@ -181,16 +190,20 @@ that are still running and deletes the others.
 ## Known limits
 
 - For each pool, at start and every 5 minutes, the controller lists every sandbox of the Docker account,
-  because the service cannot filter by name or label. It then makes one more request for each sandbox
-  named like a runner of the pool, and another for each of those that carries the controller's labels.
+  because the service has no prefix or label filter. For each sandbox named like a runner of the pool
+  that the pool does not already track, it makes one more request, and another for each of those that
+  carries the controller's labels. In steady state, when the pool tracks all its runners, a pass costs the
+  listing only.
 - An adopted runner's time limit counts from its adoption, so a runner whose job started before the
   restart may run up to its `jobTimeout` after the restart. A runner adopted idle that then takes a
   job gets a fresh limit from the start of the job.
 - The scale set of a pool is looked up or created until that first succeeds, and not again. If it is
   deleted on GitHub while the controller runs, the pool retries every minute against the deleted
   scale set until the controller is restarted.
-- One controller per scale set: two controllers running the same pool name are not supported, and the
-  one that does not track a runner deletes it as an orphan after 15 minutes.
+- Two controllers serving the same pool of the same GitHub target are not supported: they would fight
+  over the same runners, and the one that does not track a runner deletes it as an orphan after
+  15 minutes. The same pool name on different GitHub targets is safe, even on one Docker account:
+  sandboxes carry a label identifying the GitHub target, and a sandbox without it is never adopted or deleted.
 - Starting a controller soon after another one stopped may find the previous message session still
   open on the service. This has not been tested; the retry with a delay is the expected recovery.
 - The HTTP endpoints have no TLS and no authentication, and `/readyz` reports on the listeners only: it

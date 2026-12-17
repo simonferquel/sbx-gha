@@ -1,9 +1,14 @@
 package scaler
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrListing is wrapped by the error of a provisioner that could not list the existing environments at all,
+// as opposed to one that could not examine some of them.
+var ErrListing = errors.New("list the existing runner environments")
 
 // ExistingRunner is a runner environment left by an earlier controller, found again by the provisioner.
 type ExistingRunner struct {

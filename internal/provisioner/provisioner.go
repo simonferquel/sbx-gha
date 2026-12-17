@@ -31,6 +31,7 @@ const (
 	runnerProcessTag  = "sbx-gha-runner"
 	poolLabel         = "sbx-gha-pool"
 	runnerLabel       = "sbx-gha-runner"
+	installationLabel = "sbx-gha-installation"
 
 	// Accepted by the service as an idempotency key: at most 128 of letters, digits and ._:-.
 	idempotencyKeyPrefix = "sbx-gha-create-"
@@ -46,6 +47,10 @@ type Options struct {
 	RunnerDir string
 	// WaitInterval is the time between two checks of a runner process. It defaults to 10 seconds.
 	WaitInterval time.Duration
+	// Installation is an opaque identifier of the GitHub target the runners belong to. When it is not empty,
+	// sandboxes are labelled with it and Existing only returns sandboxes that carry it, so that two
+	// controllers of different GitHub targets sharing a Docker account never take each other's runners.
+	Installation string
 	// Logger receives the logs. When nil, logs are discarded.
 	Logger *slog.Logger
 }
@@ -89,6 +94,9 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 	spec, err := specFor(req)
 	if err != nil {
 		return nil, err
+	}
+	if p.opts.Installation != "" {
+		spec.Labels[installationLabel] = p.opts.Installation
 	}
 	redact := redactor(req.JITConfig)
 	startedAt := time.Now()

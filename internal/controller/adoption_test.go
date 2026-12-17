@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ type fakeSandbox struct {
 type sandboxFakes struct {
 	mu             sync.Mutex
 	sandboxes      []*fakeSandbox
-	registrations  map[string]int
+	registrations  map[string]scaleset.RunnerReference
 	listFailures   int
 	listCalls      int
 	removalErrors  map[int]error
@@ -62,28 +63,31 @@ func (h *harness) addSandbox(pool, name string, age time.Duration, processRunnin
 	return sb
 }
 
-func (h *harness) register(name string, id int) {
+// register records a registration that does not report its scale set.
+func (h *harness) register(name string, id int) { h.registerIn(name, id, 0) }
+
+func (h *harness) registerIn(name string, id, scaleSetID int) {
 	h.sandboxes.mu.Lock()
 	defer h.sandboxes.mu.Unlock()
 	if h.sandboxes.registrations == nil {
-		h.sandboxes.registrations = map[string]int{}
+		h.sandboxes.registrations = map[string]scaleset.RunnerReference{}
 	}
-	h.sandboxes.registrations[name] = id
+	h.sandboxes.registrations[name] = scaleset.RunnerReference{ID: id, Name: name, RunnerScaleSetID: scaleSetID}
 }
 
-func (h *harness) Existing(_ context.Context, pool config.Pool) ([]scaler.ExistingRunner, error) {
+func (h *harness) Existing(_ context.Context, pool config.Pool, skip func(string) bool) ([]scaler.ExistingRunner, error) {
 	h.sandboxes.mu.Lock()
 	defer h.sandboxes.mu.Unlock()
 	h.sandboxes.listCalls++
 	if h.sandboxes.listCalls <= h.sandboxes.listFailures {
-		return nil, errors.New("the sandbox service is unavailable")
+		return nil, fmt.Errorf("%w: the sandbox service is unavailable", scaler.ErrListing)
 	}
 	var found []scaler.ExistingRunner
 	for _, sb := range h.sandboxes.sandboxes {
 		sb.instance.mu.Lock()
 		deleted := sb.instance.deleted
 		sb.instance.mu.Unlock()
-		if sb.forPool != pool.Name || deleted {
+		if sb.forPool != pool.Name || deleted || (skip != nil && skip(sb.runner.Name)) {
 			continue
 		}
 		runner := sb.runner
@@ -100,8 +104,8 @@ func (h *harness) GetRunnerByName(_ context.Context, name string) (*scaleset.Run
 		h.sandboxes.lookupFailures--
 		return nil, errors.New("GitHub is unavailable")
 	}
-	if id, ok := h.sandboxes.registrations[name]; ok {
-		return &scaleset.RunnerReference{ID: id, Name: name}, nil
+	if registration, ok := h.sandboxes.registrations[name]; ok {
+		return &registration, nil
 	}
 	return nil, nil
 }
@@ -304,6 +308,9 @@ func TestOrphanCleanupKeepsTheSandboxOfARunnerThatHasAJob(t *testing.T) {
 		time.Sleep(orphanCleanupInterval + time.Second)
 		synctest.Wait()
 
+		if got := h.removedIDs(); !slices.Equal(got, []int64{51}) {
+			t.Fatalf("removal attempts %v, want the orphan pass to have tried the orphan's registration", got)
+		}
 		if busy.isDeleted() {
 			t.Fatal("the sandbox of a runner that GitHub says has a job was deleted")
 		}
@@ -326,6 +333,9 @@ func TestOrphanCleanupKeepsTheSandboxWhenTheRegistrationCannotBeRemoved(t *testi
 		time.Sleep(orphanCleanupInterval + time.Second)
 		synctest.Wait()
 
+		if got := h.removedIDs(); !slices.Equal(got, []int64{51}) {
+			t.Fatalf("removal attempts %v, want the orphan pass to have tried the orphan's registration", got)
+		}
 		if orphan.isDeleted() {
 			t.Fatal("the sandbox was deleted although its registration, which could not be found afterwards, was not removed")
 		}
@@ -360,6 +370,7 @@ func TestRunRetriesAdoptionWhenARegistrationLookupFails(t *testing.T) {
 }
 
 func TestRunAdoptsOnlyOnceWhenTheListenerRestarts(t *testing.T) {
+	delayFirstOrphanPass(t, time.Hour)
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(4, testPool("linux", 0))
 		h.listen = func(string, int, context.Context, listener.Scaler) error { return errors.New("listener failed") }
@@ -372,8 +383,111 @@ func TestRunAdoptsOnlyOnceWhenTheListenerRestarts(t *testing.T) {
 		if restarts := len(h.callTimes("linux")); restarts < 4 {
 			t.Fatalf("listener started %d times, the test did not exercise restarts", restarts)
 		}
-		if calls := h.existingListCalls(); calls > 2 {
-			t.Fatalf("the sandboxes were listed %d times in a minute, want the adoption once plus at most one orphan pass", calls)
+		if calls := h.existingListCalls(); calls != 1 {
+			t.Fatalf("the sandboxes were listed %d times, want the one listing of the adoption", calls)
+		}
+	})
+}
+
+func delayFirstOrphanPass(t *testing.T, delay time.Duration) {
+	t.Helper()
+	previous := firstOrphanPassDelay
+	firstOrphanPassDelay = func() time.Duration { return delay }
+	t.Cleanup(func() { firstOrphanPassDelay = previous })
+}
+
+func TestAdoptionLeavesARegistrationOfAnotherScaleSetAndItsSandboxAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		foreign := h.addSandbox("linux", "linux-0000aaaa", time.Hour, true)
+		h.registerIn("linux-0000aaaa", 41, h.idOf("linux")+1)
+		deadForeign := h.addSandbox("linux", "linux-0000bbbb", time.Hour, false)
+		h.registerIn("linux-0000bbbb", 42, h.idOf("linux")+1)
+		own := h.addSandbox("linux", "linux-0000cccc", time.Hour, false)
+		h.registerIn("linux-0000cccc", 43, h.idOf("linux"))
+		stop := h.start()
+		defer stop()
+
+		synctest.Wait()
+
+		if foreign.isDeleted() || deadForeign.isDeleted() {
+			t.Error("the sandbox of a registration of another scale set was deleted")
+		}
+		if !own.isDeleted() {
+			t.Error("the dead runner of this scale set was not deleted: the scale set check must not spare it")
+		}
+		if got := h.removedIDs(); !slices.Equal(got, []int64{43}) {
+			t.Errorf("removed registrations %v, want only the one of this scale set", got)
+		}
+		if got := countLines(h.logs.String(), "belongs to another scale set"); got != 2 {
+			t.Errorf("%d warnings about another scale set, want 2:\n%s", got, h.logs.String())
+		}
+	})
+}
+
+func TestOrphanCleanupLeavesARegistrationOfAnotherScaleSetAndItsSandboxAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+		foreign := h.addSandbox("linux", "linux-0000aaaa", 20*time.Minute, true)
+		h.registerIn("linux-0000aaaa", 41, h.idOf("linux")+1)
+
+		time.Sleep(orphanCleanupInterval + time.Second)
+		synctest.Wait()
+
+		if foreign.isDeleted() || len(h.removedIDs()) != 0 {
+			t.Fatalf("the sandbox or the registration of another scale set was touched: deleted=%v removed=%v", foreign.isDeleted(), h.removedIDs())
+		}
+		if !strings.Contains(h.logs.String(), "belongs to another scale set") {
+			t.Fatalf("the pass that left it alone did not say so:\n%s", h.logs.String())
+		}
+	})
+}
+
+func TestRunGivesUpOnRunnersThatCannotBeExaminedAfterThreeAttempts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		unexaminable := h.addSandbox("linux", "linux-0000aaaa", time.Hour, true)
+		h.sandboxes.lookupFailures = 1000
+		begin := time.Now()
+		stop := h.start()
+		defer stop()
+
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+
+		if got := h.callTimes("linux"); len(got) != 1 || got[0].Sub(begin) != 3*time.Second {
+			t.Fatalf("listen calls at %v after the start, want one after the third attempt (backoffs of 1s and 2s)", got)
+		}
+		if got := countLines(h.logs.String(), "some existing runners could not be examined"); got != 1 {
+			t.Fatalf("%d warnings about the runners left unadopted, want 1:\n%s", got, h.logs.String())
+		}
+		if !strings.Contains(h.logs.String(), "linux-0000aaaa") {
+			t.Fatalf("the warning does not name the runner:\n%s", h.logs.String())
+		}
+		if unexaminable.isDeleted() {
+			t.Fatal("a runner that could not be examined was deleted")
+		}
+	})
+}
+
+func TestRunNeverGivesUpOnAFailingListing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.sandboxes.listFailures = 1000
+		stop := h.start()
+		defer stop()
+
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+
+		if got := h.callTimes("linux"); len(got) != 0 {
+			t.Fatalf("the listener started at %v although the listing never succeeded", got)
+		}
+		if calls := h.existingListCalls(); calls < 10 {
+			t.Fatalf("%d listings in 10 minutes, want the retries to go on", calls)
 		}
 	})
 }

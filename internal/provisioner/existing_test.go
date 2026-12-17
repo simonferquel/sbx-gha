@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,8 @@ type fakeListedSandbox struct {
 	name      string
 	createdAt time.Time
 	refreshed bool
+	refreshes int
+	findCalls int
 	refreshOK error
 	// process is nil when the sandbox has no process with the runner tag.
 	process     *fakeProcess
@@ -29,6 +32,7 @@ type fakeListedSandbox struct {
 func (s *fakeListedSandbox) DisplayName() string  { return s.name }
 func (s *fakeListedSandbox) CreatedAt() time.Time { return s.createdAt }
 func (s *fakeListedSandbox) Refresh(context.Context) error {
+	s.refreshes++
 	if s.refreshOK != nil {
 		return s.refreshOK
 	}
@@ -44,6 +48,7 @@ func (s *fakeListedSandbox) Labels() map[string]string {
 }
 
 func (s *fakeListedSandbox) FindProcess(_ context.Context, tag string) (processHandle, bool, error) {
+	s.findCalls++
 	if s.findErr != nil {
 		return nil, false, s.findErr
 	}
@@ -70,11 +75,17 @@ func existingPool() config.Pool {
 
 func existingWith(t *testing.T, listed ...*fakeListedSandbox) ([]scaler.ExistingRunner, error) {
 	t.Helper()
+	return existingConfigured(t, Options{}, nil, listed...)
+}
+
+func existingConfigured(t *testing.T, opts Options, skip func(string) bool, listed ...*fakeListedSandbox) ([]scaler.ExistingRunner, error) {
+	t.Helper()
 	api := newFakeAPI()
 	for _, l := range listed {
 		api.listed = append(api.listed, l)
 	}
-	return newProvisioner(api, Options{WaitInterval: time.Second}).Existing(context.Background(), existingPool())
+	opts.WaitInterval = time.Second
+	return newProvisioner(api, opts).Existing(context.Background(), existingPool(), skip)
 }
 
 func runnerNames(runners []scaler.ExistingRunner) []string {
@@ -234,10 +245,92 @@ func TestExistingFailsWhenTheListingFails(t *testing.T) {
 	api := newFakeAPI()
 	api.listErr = errNetwork
 
-	found, err := newProvisioner(api, Options{}).Existing(context.Background(), existingPool())
+	found, err := newProvisioner(api, Options{}).Existing(context.Background(), existingPool(), nil)
 
-	if err == nil || len(found) != 0 {
-		t.Fatalf("Existing = %v, %v", found, err)
+	if !errors.Is(err, scaler.ErrListing) || len(found) != 0 {
+		t.Fatalf("Existing = %v, %v, want an error wrapping scaler.ErrListing", found, err)
+	}
+}
+
+func TestExistingFailureOnACandidateIsNotAListingFailure(t *testing.T) {
+	broken := runnerSandbox("linux-1111aaaa", "linux")
+	broken.refreshOK = errDenied
+
+	_, err := existingWith(t, broken)
+
+	if err == nil || errors.Is(err, scaler.ErrListing) {
+		t.Fatalf("error = %v, want a candidate error that is not a listing failure", err)
+	}
+}
+
+func TestExistingWithAnInstallationRequiresTheMatchingLabel(t *testing.T) {
+	matching := runnerSandbox("linux-1111aaaa", "linux")
+	matching.labelsAfter[installationLabel] = "inst-1"
+	missing := runnerSandbox("linux-2222bbbb", "linux")
+	other := runnerSandbox("linux-3333cccc", "linux")
+	other.labelsAfter[installationLabel] = "inst-2"
+	everything := []*fakeListedSandbox{matching, missing, other}
+
+	found, err := existingConfigured(t, Options{Installation: "inst-1"}, nil, everything...)
+
+	if err != nil {
+		t.Fatalf("Existing: %v", err)
+	}
+	if got := runnerNames(found); !slices.Equal(got, []string{"linux-1111aaaa"}) {
+		t.Fatalf("found %v, want only the sandbox of this installation", got)
+	}
+	for _, s := range everything {
+		if s.deleteCalls != 0 {
+			t.Errorf("sandbox %s was deleted by the listing", s.name)
+		}
+	}
+}
+
+func TestExistingWithoutAnInstallationIgnoresTheInstallationLabel(t *testing.T) {
+	labelled := runnerSandbox("linux-1111aaaa", "linux")
+	labelled.labelsAfter[installationLabel] = "inst-2"
+	unlabelled := runnerSandbox("linux-2222bbbb", "linux")
+
+	found, err := existingWith(t, labelled, unlabelled)
+
+	if err != nil || len(found) != 2 {
+		t.Fatalf("Existing = %v, %v", runnerNames(found), err)
+	}
+}
+
+func TestExistingMakesNoRequestForASkippedName(t *testing.T) {
+	skipped := runnerSandbox("linux-1111aaaa", "linux")
+	kept := runnerSandbox("linux-2222bbbb", "linux")
+
+	found, err := existingConfigured(t, Options{}, func(name string) bool { return name == "linux-1111aaaa" }, skipped, kept)
+
+	if err != nil {
+		t.Fatalf("Existing: %v", err)
+	}
+	if got := runnerNames(found); !slices.Equal(got, []string{"linux-2222bbbb"}) {
+		t.Fatalf("found %v", got)
+	}
+	if skipped.refreshes != 0 || skipped.findCalls != 0 {
+		t.Fatalf("the skipped sandbox was refreshed %d times and had its process looked up %d times", skipped.refreshes, skipped.findCalls)
+	}
+	if kept.refreshes != 1 || kept.findCalls != 1 {
+		t.Fatalf("the other sandbox was refreshed %d times and had its process looked up %d times, want once each", kept.refreshes, kept.findCalls)
+	}
+}
+
+func TestExistingTakesAPoolNameWithRegexMetacharactersLiterally(t *testing.T) {
+	literal := runnerSandbox("ci.x86+-1a2b3c4d", "ci.x86+")
+	nearMiss := runnerSandbox("ciyx86-1a2b3c4d", "ci.x86+")
+	api := newFakeAPI()
+	api.listed = []listedSandbox{literal, nearMiss}
+
+	found, err := newProvisioner(api, Options{}).Existing(context.Background(), config.Pool{Name: "ci.x86+"}, nil)
+
+	if err != nil {
+		t.Fatalf("Existing: %v", err)
+	}
+	if got := runnerNames(found); !slices.Equal(got, []string{"ci.x86+-1a2b3c4d"}) {
+		t.Fatalf("found %v, want only the sandbox whose name is the pool name followed by a suffix", got)
 	}
 }
 
@@ -302,7 +395,7 @@ func TestAdoptedInstanceNeverLogsTheOutputOfTheRunner(t *testing.T) {
 		logger, logs := newLogger()
 		api := newFakeAPI()
 		api.listed = []listedSandbox{sb}
-		found, _ := newProvisioner(api, Options{WaitInterval: time.Second, Logger: logger}).Existing(context.Background(), existingPool())
+		found, _ := newProvisioner(api, Options{WaitInterval: time.Second, Logger: logger}).Existing(context.Background(), existingPool(), nil)
 
 		if err := found[0].Instance.Wait(context.Background()); err != nil {
 			t.Fatalf("Wait: %v", err)

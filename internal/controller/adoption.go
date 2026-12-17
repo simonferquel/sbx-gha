@@ -14,22 +14,32 @@ import (
 
 const (
 	orphanCleanupInterval = 5 * time.Minute
-	// orphanMinAge must exceed the 10 minutes the scaler grants a runner start: a younger sandbox may belong to a start in flight.
+	maxAdoptionAttempts   = 3
+	// The pool's own starts in flight are protected by Knows. The age guards against a runner that another
+	// controller is creating right now, and against a failed start of this pool that is still being cleaned up.
+	// It exceeds the 10 minutes the scaler grants a start.
 	orphanMinAge = 15 * time.Minute
 )
 
 // adoptExisting takes over the runners an earlier controller left. A runner whose process runs and which is
 // registered on GitHub is adopted; anything else is deleted. It is safe to repeat after a failure.
+//
+// A failed listing is an error however often it repeats. A failure on some runners is an error for the first
+// maxAdoptionAttempts-1 attempts only: the last attempt logs the runners it could not handle, which the orphan
+// cleanup deals with, and succeeds, so that one runner that cannot be examined never keeps the pool from starting.
 func (s *supervisor) adoptExisting(ctx context.Context) error {
-	existing, err := s.deps.Finder.Existing(ctx, s.pool)
+	existing, err := s.deps.Finder.Existing(ctx, s.pool, s.scalerPool.Knows)
+	if errors.Is(err, scaler.ErrListing) {
+		return fmt.Errorf("adopt existing runners: %w", err)
+	}
 	errs := []error{err}
 	for _, runner := range existing {
-		if s.scalerPool.Knows(runner.Name) {
-			continue
-		}
 		registration, err := s.deps.RunnersByName.GetRunnerByName(ctx, runner.Name)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("look up the registration of runner %s: %w", runner.Name, err))
+			continue
+		}
+		if s.inAnotherScaleSet(runner, registration) {
 			continue
 		}
 		if runner.ProcessRunning && registration != nil {
@@ -46,14 +56,35 @@ func (s *supervisor) adoptExisting(ctx context.Context) error {
 			s.logger.Info("deleted a runner left by an earlier controller", "runner", runner.Name, "sandbox", runner.EnvironmentID, "reason", reason)
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("adopt existing runners: %w", err)
+	failures := errors.Join(errs...)
+	if failures == nil {
+		return nil
 	}
+	s.adoptionFailures++
+	if s.adoptionFailures < maxAdoptionAttempts {
+		return fmt.Errorf("adopt existing runners: %w", failures)
+	}
+	s.logger.Warn("some existing runners could not be examined, the orphan cleanup takes care of them", "attempts", s.adoptionFailures, "error", failures)
 	return nil
 }
 
+// inAnotherScaleSet reports whether the registration found by name belongs to another scale set, which
+// the lookup by name cannot rule out. Neither the registration nor the sandbox is touched then.
+// A registration that does not report its scale set is taken for one of this pool.
+func (s *supervisor) inAnotherScaleSet(runner scaler.ExistingRunner, registration *scaleset.RunnerReference) bool {
+	if registration == nil || registration.RunnerScaleSetID == 0 || registration.RunnerScaleSetID == s.scaleSetID {
+		return false
+	}
+	s.logger.Warn("the registration of a runner belongs to another scale set, leaving it and its sandbox alone",
+		"runner", runner.Name, "sandbox", runner.EnvironmentID, "foundScaleSetID", registration.RunnerScaleSetID, "expectedScaleSetID", s.scaleSetID)
+	return true
+}
+
+// firstOrphanPassDelay spreads the first passes of the pools. Tests replace it.
+var firstOrphanPassDelay = func() time.Duration { return rand.N(orphanCleanupInterval) }
+
 func (s *supervisor) deleteOrphansPeriodically(ctx context.Context) {
-	if !sleep(ctx, rand.N(orphanCleanupInterval)) {
+	if !sleep(ctx, firstOrphanPassDelay()) {
 		return
 	}
 	for {
@@ -66,13 +97,13 @@ func (s *supervisor) deleteOrphansPeriodically(ctx context.Context) {
 
 // deleteOrphans deletes the sandboxes of the pool that the pool does not know and that are too old to be one of its starts in flight.
 func (s *supervisor) deleteOrphans(ctx context.Context) {
-	existing, err := s.deps.Finder.Existing(ctx, s.pool)
+	existing, err := s.deps.Finder.Existing(ctx, s.pool, s.scalerPool.Knows)
 	if err != nil && ctx.Err() == nil {
 		s.logger.Warn("listing the sandboxes of the pool for the orphan cleanup failed", "error", err)
 	}
 	for _, runner := range existing {
 		age := time.Since(runner.CreatedAt)
-		if s.scalerPool.Knows(runner.Name) || age <= orphanMinAge {
+		if age <= orphanMinAge {
 			continue
 		}
 		registration, err := s.deps.RunnersByName.GetRunnerByName(ctx, runner.Name)
@@ -80,6 +111,9 @@ func (s *supervisor) deleteOrphans(ctx context.Context) {
 			if ctx.Err() == nil {
 				s.logger.Warn("looking up the registration of an orphan failed", "runner", runner.Name, "error", err)
 			}
+			continue
+		}
+		if s.inAnotherScaleSet(runner, registration) {
 			continue
 		}
 		if s.discard(ctx, runner, registration) {

@@ -35,7 +35,7 @@ type Session interface {
 
 // RunnerFinder lists the runner environments of a pool that already exist. It is satisfied by *provisioner.Provisioner.
 type RunnerFinder interface {
-	Existing(ctx context.Context, pool config.Pool) ([]scaler.ExistingRunner, error)
+	Existing(ctx context.Context, pool config.Pool, skip func(name string) bool) ([]scaler.ExistingRunner, error)
 }
 
 // RunnerLookup finds the registration of a runner by name. It returns nil without an error when there is none.
@@ -131,7 +131,9 @@ type supervisor struct {
 	session    Session
 
 	adopted bool
-	orphans sync.WaitGroup
+	// adoptionFailures counts the attempts that failed on some runner, as opposed to on the listing.
+	adoptionFailures int
+	orphans          sync.WaitGroup
 
 	metrics   *metrics.PoolMetrics
 	listening atomic.Bool

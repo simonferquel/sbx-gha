@@ -59,8 +59,10 @@ arguments, because all of those are readable on the sandbox.
 
 - **Creation.** The sandbox is created from the pool's kits, in the order of the configuration with
   their arguments, and from the pool's size preset (the service default when the pool has none). Its
-  display name is the runner name, and its labels are `sbx-gha-pool` (the pool name) and
-  `sbx-gha-runner` (the runner name). The creation carries an idempotency key derived from the
+  display name is the runner name, and its labels are `sbx-gha-pool` (the pool name),
+  `sbx-gha-runner` (the runner name) and `sbx-gha-installation`, an identifier of the GitHub target:
+  the first 16 hexadecimal characters of the SHA-256 of the configured `github.url`, lower-cased and
+  without a trailing slash. The creation carries an idempotency key derived from the
   runner name, so a retried request cannot create a second sandbox. The secrets that the account
   marks as default are not bound to the sandbox, because it runs workflow code.
 - **Time limit.** The sandbox has a time limit equal to the pool's `jobTimeout`, with the action
@@ -99,19 +101,23 @@ arguments, because all of those are readable on the sandbox.
   unknown. A streak of failures is logged at its first failure and then every tenth.
 - **Deletion.** Deleting the sandbox succeeds when it does not exist anymore, so it can be repeated.
 - **Finding runners again.** `Existing` lists the runner environments of a pool that an earlier controller
-  left. The service cannot filter sandboxes by name prefix or by label, and its list carries no labels,
-  so the provisioner lists every sandbox of the account, keeps those whose display name is
-  `<pool name>-<8 lowercase hex digits>`, refreshes each of them, and keeps only those that carry both
-  labels, `sbx-gha-pool` equal to the pool name and `sbx-gha-runner` equal to their own display name. The
-  name is only a pre-filter: the account holds sandboxes unrelated to sbx-gha, and nothing else is ever
-  returned, so nothing else is ever deleted. For each sandbox it also looks up the process tagged
+  left. The service has no prefix or label filter for sandboxes, and its list carries no labels, so the
+  provisioner lists every sandbox of the account, keeps those whose display name is
+  `<pool name>-<8 lowercase hex digits>`, refreshes each of them, and keeps only those that carry all three
+  labels: `sbx-gha-pool` equal to the pool name, `sbx-gha-runner` equal to their own display name, and
+  `sbx-gha-installation` equal to the one of this controller. The rule is the name pattern plus the three
+  labels, and the name is only a pre-filter: the account holds sandboxes unrelated to sbx-gha, and
+  other installations of sbx-gha, which may serve a pool of the same name for another GitHub
+  target. Nothing else is ever returned, so nothing else is ever deleted. The caller can pass a function
+  naming the runners to skip, which are left out before any request is made for them, so that a runner
+  the pool already tracks costs nothing but the listing. For each remaining sandbox the provisioner also looks up the process tagged
   `sbx-gha-runner` and reports whether it is still running. A sandbox deleted between the listing and
-  its refresh is skipped. When the lookup of one sandbox fails, the others are still returned together
-  with the error, and the failed one is left out, because its state is unknown. The instance of a found
-  runner behaves like a started one, except that its time limit counts from the moment of the
-  adoption, since the start of its job is unknown, and that it never logs the output of the runner
-  process, whose JIT config the provisioner does not have and so cannot redact. A sandbox without a
-  runner process only supports deletion.
+  its refresh is skipped. When the listing itself fails, the error says so; when the examination of one
+  sandbox fails, the others are still returned together with the error, and the failed one is left out,
+  because its state is unknown. The instance of a found runner behaves like a started one, except that
+  its time limit counts from the moment of the adoption, since the start of its job is unknown, and that
+  it never logs the output of the runner process, whose JIT config the provisioner does not have and so
+  cannot redact. A sandbox without a runner process only supports deletion.
 
 ## State
 
@@ -127,9 +133,16 @@ it like one it started, so it counts toward the target and the messages about it
 idle is safe even when it is running a job, because removing an idle runner asks GitHub first and GitHub
 refuses while the runner has a job, which marks the runner busy. Any other environment, one whose
 process exited or is missing, or which is not registered, is deleted, and its registration is removed
-when there is one. When the listing or a lookup fails, the pool does not open its session: the attempt is
-retried with the supervisor's backoff, because starting runners before the existing ones are counted would
-start too many. Adoption happens once per controller process.
+when there is one. The lookup of a registration by name searches the whole repository or organization, not
+the scale set, so a registration that reports another scale set than the pool's is left alone together
+with its sandbox, with a warning. A registration that reports no scale set is taken for the pool's.
+
+When the listing fails, the pool does not open its session: the attempt is retried with the supervisor's
+backoff for as long as it fails, because starting runners before the existing ones are counted would start
+too many. When the listing works but some runner cannot be examined, for example because its registration
+lookup keeps failing, the attempt is retried as well, but only until the third attempt: that one logs
+the runners it could not handle and lets the pool start, so that one runner never keeps a pool from
+working. The orphan cleanup takes care of such runners. Adoption happens once per controller process.
 
 **Orphan cleanup.** From the first successful adoption, and for as long as the controller runs, every
 5 minutes (the first pass after a random delay of up to 5 minutes, also while the listener is restarting)
@@ -137,7 +150,9 @@ the controller lists the environments of the pool again. An environment that the
 and that was created more than 15 minutes ago is an orphan, for example a sandbox whose creation
 response was lost, and is deleted together with its registration. The pool tracks every runner from
 the moment its start is requested, and a start is given 10 minutes, so a younger sandbox may belong to a
-start in flight and is left alone. The registration is removed first: it can no longer be found
+start in flight and is left alone. The tracking protects the pool's own starts in flight; the age protects
+a runner that another controller is creating right now and a failed start still being cleaned up. The
+registration is removed first: it can no longer be found
 once the sandbox is gone, and GitHub refuses the removal for a runner that has a job, in which case the
 sandbox is kept until a later pass. A sandbox that a runner just left is briefly untracked while it
 is being deleted, so it may be deleted by both; deleting is repeatable.
@@ -177,8 +192,10 @@ customization mechanism.
 - The sandbox deadline is not reported back, and process output retention is limited, so
   runner logs are to be streamed out as they are produced. The provisioner only logs the end of
   the output of a runner that failed.
-- Two controllers on the same pool delete each other's runners: the one that does not track a runner
-  treats it as an orphan after 15 minutes.
+- Two controllers serving the same pool of the same GitHub target are not supported: they would fight
+  over the same runners, and the one that does not track a runner treats it as an orphan after
+  15 minutes. The same pool name on different GitHub targets is safe, because the installation label
+  keeps their sandboxes apart.
 - Not in the first version: several controller replicas per pool, macOS and Windows runners,
   shared build caches between runners, a hosted UI.
 - Not yet measured: the time from job queued to runner ready, expected to be dominated by

@@ -13,22 +13,25 @@ import (
 )
 
 // Existing finds the runner environments of a pool left by an earlier controller. A sandbox is reported
-// only when its name is the one of a runner of the pool and, once refreshed, it carries both labels
-// of this provisioner with the pool name and its own display name: the account holds sandboxes that have
-// nothing to do with sbx-gha, and the name only narrows the candidates.
+// only when its name is the one of a runner of the pool and, once refreshed, it carries the labels
+// of this provisioner: the pool name, its own display name and, when Options.Installation is set, the
+// installation. The account holds sandboxes that have nothing to do with sbx-gha, and the name only
+// narrows the candidates. A name for which skip returns true is left out before any request is made
+// for it; skip may be nil.
 //
-// A failure on one candidate does not hide the others: the runners found are returned together with
+// When the listing itself fails the error wraps scaler.ErrListing. A failure on one candidate does not hide the others: the runners found are returned together with
 // the joined errors, and a candidate whose state is unknown is left out.
-func (p *Provisioner) Existing(ctx context.Context, pool config.Pool) ([]scaler.ExistingRunner, error) {
+func (p *Provisioner) Existing(ctx context.Context, pool config.Pool, skip func(name string) bool) ([]scaler.ExistingRunner, error) {
 	listed, err := p.api.List(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list sandboxes: %w", err)
+		return nil, fmt.Errorf("%w: %w", scaler.ErrListing, err)
 	}
 	namePattern := regexp.MustCompile("^" + regexp.QuoteMeta(pool.Name) + "-[0-9a-f]{8}$")
 	var found []scaler.ExistingRunner
 	var errs []error
 	for _, candidate := range listed {
-		if !namePattern.MatchString(candidate.DisplayName()) {
+		name := candidate.DisplayName()
+		if !namePattern.MatchString(name) || (skip != nil && skip(name)) {
 			continue
 		}
 		runner, ok, err := p.existingRunner(ctx, pool, candidate)
@@ -53,6 +56,9 @@ func (p *Provisioner) existingRunner(ctx context.Context, pool config.Pool, cand
 	name := candidate.DisplayName()
 	labels := candidate.Labels()
 	if labels[poolLabel] != pool.Name || labels[runnerLabel] != name {
+		return scaler.ExistingRunner{}, false, nil
+	}
+	if p.opts.Installation != "" && labels[installationLabel] != p.opts.Installation {
 		return scaler.ExistingRunner{}, false, nil
 	}
 

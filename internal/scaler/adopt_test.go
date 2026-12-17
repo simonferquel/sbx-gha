@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+
+	"github.com/actions/scaleset"
 )
 
 const adoptedRunnerID = 100
@@ -138,5 +140,28 @@ func TestKnowsRunnerWhileItsStartIsInFlight(t *testing.T) {
 		}
 		close(gate)
 		synctest.Wait()
+	})
+}
+
+func TestAdoptedRunnerThatIsRunningAJobSurvivesScaleDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 3))
+		h.gh.removeErr = func(int) error { return scaleset.JobStillRunningError }
+		adoptRunner(t, h, "linux-0000aaaa")
+
+		h.mustScale(assigned(0))
+
+		if got := h.removed(); !slices.Equal(got, []string{"linux-0000aaaa"}) {
+			t.Fatalf("removal attempts %v, want GitHub to have been asked once", got)
+		}
+		if got := h.deleted(); len(got) != 0 {
+			t.Fatalf("deleted %v, want the runner that GitHub says has a job kept", got)
+		}
+		if got := h.jobReports(); !slices.Equal(got, []string{"linux-0000aaaa"}) {
+			t.Fatalf("job reports = %v, want the runner marked busy", got)
+		}
+		if !h.pool.Knows("linux-0000aaaa") {
+			t.Fatal("pool forgot the runner")
+		}
 	})
 }
