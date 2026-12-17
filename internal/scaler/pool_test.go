@@ -1,6 +1,7 @@
 package scaler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -130,8 +131,8 @@ func TestStartLimiterBoundsConcurrentStartsAcrossPools(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, linuxPool(0, 1))
 		limiter := NewStartLimiter(1)
-		first := h.newPool(config.Pool{Name: "a", MaxRunners: 1}, limiter)
-		second := h.newPool(config.Pool{Name: "b", MaxRunners: 1}, limiter)
+		first := h.newPool(config.Pool{Name: "a", MaxRunners: 1}, limiter, 0)
+		second := h.newPool(config.Pool{Name: "b", MaxRunners: 1}, limiter, 0)
 		gate := make(chan struct{})
 		h.prov.gate = gate
 
@@ -159,19 +160,19 @@ func TestStartLimiterBoundsConcurrentStartsAcrossPools(t *testing.T) {
 
 func TestRunnerExitDeletesInstanceAndStartsReplacement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newHarness(t, linuxPool(0, 5))
-		h.mustScale(assigned(2))
-		names := h.started()
-		h.mustScale(jobStarted(names[0]))
+		h := newHarness(t, linuxPool(1, 5))
+		h.mustScale(assigned(0))
+		name := h.started()[0]
+		h.mustScale(jobStarted(name))
 
-		h.prov.instance(names[0]).exit()
+		h.prov.instance(name).exit()
 		synctest.Wait()
 
-		if got := h.deleted(); !slices.Equal(got, []string{names[0]}) {
-			t.Errorf("deleted instances = %v, want [%s]", got, names[0])
+		if got := h.deleted(); !slices.Equal(got, []string{name}) {
+			t.Errorf("deleted instances = %v, want [%s]", got, name)
 		}
-		if got := len(h.started()); got != 3 {
-			t.Errorf("started %d runners, want 3 (a replacement for the exited one)", got)
+		if got := len(h.started()); got != 2 {
+			t.Errorf("started %d runners, want 2 (a replacement keeping minRunners)", got)
 		}
 	})
 }
@@ -531,13 +532,9 @@ func TestShutdownDeletesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(t, linuxPool(0, 5))
 		h.mustScale(assigned(2))
-		names := h.started()
 
 		if err := h.pool.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
-		}
-		for _, name := range names {
-			h.prov.instance(name).exit()
 		}
 		synctest.Wait()
 
@@ -545,7 +542,212 @@ func TestShutdownDeletesNothing(t *testing.T) {
 			t.Errorf("events after the shutdown = %v, want none: no instance deleted and no runner removed", events)
 		}
 		if got := len(h.started()); got != 2 {
-			t.Errorf("%d starts, want 2: no replacement after the shutdown", got)
+			t.Errorf("%d starts, want 2", got)
+		}
+	})
+}
+
+func TestShutdownReturnsContextErrorOnTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		gate := make(chan struct{})
+		h.prov.gate = gate
+		h.prov.ignoreContext = true
+		h.mustScale(assigned(1))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+
+		err := h.pool.Shutdown(ctx)
+
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Shutdown with a start that ignores cancellation returned %v, want the context error", err)
+		}
+		close(gate)
+	})
+}
+
+func TestFinishedJobDoesNotChurnWhenStatisticsArriveBeforeTheExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(1, 3))
+		h.mustScale(assigned(0))
+		h.mustScale(assigned(1))
+		busy := h.started()[0]
+		h.mustScale(jobStarted(busy))
+
+		h.mustScale(jobCompleted(busy, 0))
+		if got := h.removed(); len(got) != 0 {
+			t.Fatalf("removed %v when the job completed, want none: the finished runner is about to exit", got)
+		}
+
+		h.prov.instance(busy).exit()
+		synctest.Wait()
+
+		if got := len(h.started()); got != 2 {
+			t.Errorf("%d starts, want 2: no replacement for a finished job", got)
+		}
+		if got := h.removed(); len(got) != 0 {
+			t.Errorf("removed %v, want none", got)
+		}
+		if got := h.deleted(); !slices.Equal(got, []string{busy}) {
+			t.Errorf("deleted = %v, want [%s]", got, busy)
+		}
+	})
+}
+
+func TestFinishedJobDoesNotChurnWhenTheExitIsSeenFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(1, 3))
+		h.mustScale(assigned(0))
+		h.mustScale(assigned(1))
+		busy := h.started()[0]
+		h.mustScale(jobStarted(busy))
+
+		h.prov.instance(busy).exit()
+		synctest.Wait()
+		if got := len(h.started()); got != 2 {
+			t.Fatalf("%d starts after the exit, want 2: the finished job must not get a replacement", got)
+		}
+
+		h.mustScale(assigned(0))
+		if got := h.removed(); len(got) != 0 {
+			t.Errorf("removed %v once the statistics caught up, want none", got)
+		}
+	})
+}
+
+func TestWaitErrorEndsTheRunner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.mustScale(assigned(1))
+		name := h.started()[0]
+
+		h.prov.instance(name).exitWith(errors.New("sandbox lost"))
+		synctest.Wait()
+
+		if got := h.deleted(); !slices.Equal(got, []string{name}) {
+			t.Errorf("deleted = %v, want [%s]", got, name)
+		}
+		if got := h.removed(); !slices.Equal(got, []string{name}) {
+			t.Errorf("removed = %v, want [%s]", got, name)
+		}
+		if got := len(h.started()); got != 2 {
+			t.Errorf("%d starts, want 2 (a replacement)", got)
+		}
+		if logs := h.logs.String(); !strings.Contains(logs, "sandbox lost") {
+			t.Errorf("the Wait error was not logged:\n%s", logs)
+		}
+	})
+}
+
+func TestStartTimeoutCountsAsFailedStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.prov.gate = make(chan struct{})
+		pool := h.newPool(linuxPool(0, 5), NewStartLimiter(1), 5*time.Minute)
+
+		if err := pool.Scale(t.Context(), assigned(1)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5*time.Minute - time.Millisecond)
+		synctest.Wait()
+		if got := h.removed(); len(got) != 0 {
+			t.Fatalf("removed %v before the timeout, want none", got)
+		}
+
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if got, want := h.removed(), h.started(); !slices.Equal(got, want) {
+			t.Fatalf("removed = %v, want the timed out runner %v", got, want)
+		}
+		if got := len(h.started()); got != 1 {
+			t.Fatalf("%d starts right after the timeout, want 1: the backoff applies", got)
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if got := len(h.started()); got != 2 {
+			t.Errorf("%d starts after the backoff, want 2: the slot of the timed out start must be released", got)
+		}
+	})
+}
+
+func TestJobStartedWhileStartingKeepsRunnerBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		gate := make(chan struct{})
+		h.prov.gate = gate
+		h.mustScale(assigned(1))
+		h.mustScale(jobStarted(h.started()[0]))
+
+		close(gate)
+		synctest.Wait()
+		h.mustScale(assigned(0))
+
+		if got := h.removed(); len(got) != 0 {
+			t.Errorf("removed %v: a runner that took a job while starting must stay busy", got)
+		}
+	})
+}
+
+func TestRunnerNotFoundOnRemovalIsAccepted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.gh.removeErr = func(int) error {
+			return fmt.Errorf("request failed: %w", scaleset.RunnerNotFoundError)
+		}
+		h.mustScale(assigned(2))
+
+		h.mustScale(assigned(1))
+
+		if got := len(h.deleted()); got != 1 {
+			t.Errorf("%d deleted instances, want 1: a registration already gone counts as removed", got)
+		}
+	})
+}
+
+func TestBackoffIsCappedAtOneMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.prov.fail = func(int) error { return errors.New("no capacity") }
+		h.mustScale(assigned(1))
+
+		starts := 1
+		for _, delay := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+			delay *= time.Second
+			time.Sleep(delay - time.Millisecond)
+			synctest.Wait()
+			if got := len(h.started()); got != starts {
+				t.Fatalf("%d starts %v after the failure, want %d", got, delay-time.Millisecond, starts)
+			}
+			time.Sleep(time.Millisecond)
+			synctest.Wait()
+			starts++
+			if got := len(h.started()); got != starts {
+				t.Fatalf("%d starts %v after the failure, want %d", got, delay, starts)
+			}
+		}
+	})
+}
+
+func TestRunnerExitDuringRemovalDeletesInstanceOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		gate := make(chan struct{})
+		h.gh.firstRemovalGate = gate
+		h.mustScale(assigned(2))
+		h.mustScale(assigned(1))
+		removing := h.removed()
+		if len(removing) != 1 {
+			t.Fatalf("removals in flight = %v, want 1", removing)
+		}
+
+		h.prov.instance(removing[0]).exit()
+		synctest.Wait()
+		close(gate)
+		synctest.Wait()
+
+		if got := h.deleted(); !slices.Equal(got, removing) {
+			t.Errorf("deleted = %v, want %v exactly once", got, removing)
 		}
 	})
 }

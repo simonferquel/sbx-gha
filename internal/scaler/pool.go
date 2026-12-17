@@ -19,6 +19,7 @@ import (
 const (
 	initialStartBackoff = time.Second
 	maxStartBackoff     = time.Minute
+	defaultStartTimeout = 10 * time.Minute
 )
 
 // ErrShutdown is returned by Scale once the pool is shut down, so that the listener stops without acknowledging the message.
@@ -33,6 +34,9 @@ type PoolConfig struct {
 	Provisioner Provisioner
 	// Limiter bounds concurrent starts across pools. When nil, a limiter with the default size is used.
 	Limiter *StartLimiter
+	// StartTimeout bounds one runner start, from the JIT config request to the return of Provisioner.Start.
+	// A start that exceeds it counts as failed. When zero, 10 minutes apply.
+	StartTimeout time.Duration
 	// Logger receives the pool's logs. When nil, logs are discarded.
 	Logger *slog.Logger
 }
@@ -51,6 +55,8 @@ type runner struct {
 	id       int64
 	state    runnerState
 	everBusy bool
+	// finished is set once GitHub reports the job completed: the runner is about to exit and no longer counts as live.
+	finished bool
 	instance Instance
 }
 
@@ -78,6 +84,9 @@ var _ listener.Scaler = (*Pool)(nil)
 func NewPool(cfg PoolConfig) *Pool {
 	if cfg.Limiter == nil {
 		cfg.Limiter = NewStartLimiter(config.DefaultMaxConcurrentCreates)
+	}
+	if cfg.StartTimeout == 0 {
+		cfg.StartTimeout = defaultStartTimeout
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
@@ -110,6 +119,9 @@ func (p *Pool) Scale(ctx context.Context, msg *scaleset.RunnerScaleSetMessage) e
 	if msg != nil {
 		for _, started := range msg.JobStartedMessages {
 			p.markBusyLocked(started.RunnerName)
+		}
+		for _, completed := range msg.JobCompletedMessages {
+			p.markFinishedLocked(completed.RunnerName)
 		}
 		if msg.Statistics != nil {
 			p.assigned = msg.Statistics.TotalAssignedJobs
@@ -168,6 +180,13 @@ func (p *Pool) markBusyLocked(name string) {
 	r.everBusy = true
 }
 
+func (p *Pool) markFinishedLocked(name string) {
+	if r, ok := p.runners[name]; ok {
+		r.everBusy = true
+		r.finished = true
+	}
+}
+
 func (p *Pool) targetLocked() int {
 	return min(p.cfg.Pool.MaxRunners, p.cfg.Pool.MinRunners+p.assigned)
 }
@@ -175,7 +194,7 @@ func (p *Pool) targetLocked() int {
 func (p *Pool) liveLocked() int {
 	live := 0
 	for _, r := range p.runners {
-		if r.state != runnerRemoving {
+		if r.state != runnerRemoving && !r.finished {
 			live++
 		}
 	}
@@ -270,7 +289,10 @@ func (p *Pool) create(name string) (int64, Instance, error) {
 	}
 	defer p.cfg.Limiter.release()
 
-	jit, err := p.cfg.GitHub.GenerateJitRunnerConfig(p.ctx, &scaleset.RunnerScaleSetJitRunnerSetting{Name: name}, p.cfg.ScaleSetID)
+	ctx, cancel := context.WithTimeout(p.ctx, p.cfg.StartTimeout)
+	defer cancel()
+
+	jit, err := p.cfg.GitHub.GenerateJitRunnerConfig(ctx, &scaleset.RunnerScaleSetJitRunnerSetting{Name: name}, p.cfg.ScaleSetID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("generate JIT config: %w", err)
 	}
@@ -279,7 +301,7 @@ func (p *Pool) create(name string) (int64, Instance, error) {
 	}
 	runnerID := int64(jit.Runner.ID)
 
-	instance, err := p.cfg.Provisioner.Start(p.ctx, StartRequest{Name: name, Pool: p.cfg.Pool, JITConfig: jit.EncodedJITConfig})
+	instance, err := p.cfg.Provisioner.Start(ctx, StartRequest{Name: name, Pool: p.cfg.Pool, JITConfig: jit.EncodedJITConfig})
 	if err != nil {
 		return runnerID, nil, fmt.Errorf("start runner: %w", err)
 	}
@@ -326,7 +348,7 @@ func (p *Pool) watch(r *runner) {
 	if err != nil {
 		p.logger.Warn("waiting for the runner failed", "runner", r.name, "error", err)
 	}
-	everBusy, claimed := p.claim(r)
+	everBusy, claimed := p.claimExited(r)
 	if !claimed {
 		return
 	}
@@ -345,7 +367,7 @@ func (p *Pool) remove(r *runner) {
 	}
 	switch {
 	case err == nil || errors.Is(err, scaleset.RunnerNotFoundError):
-		if _, claimed := p.claim(r); claimed {
+		if p.claim(r) {
 			p.logger.Info("idle runner removed", "runner", r.name)
 			p.deleteInstance(r)
 		}
@@ -366,13 +388,30 @@ func (p *Pool) remove(r *runner) {
 }
 
 // claim makes the caller the only one to clean the runner up, and starts a replacement when one is needed.
-func (p *Pool) claim(r *runner) (everBusy, claimed bool) {
+func (p *Pool) claim(r *runner) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.runners[r.name] != r {
+		return false
+	}
+	delete(p.runners, r.name)
+	p.evaluateLocked()
+	return true
+}
+
+// claimExited is claim for a runner whose process exited. A runner that took a job and exited
+// before GitHub reported the job completed still counts in the assigned jobs: drop it until
+// the next statistics arrive, so no replacement is started for a job that is over.
+func (p *Pool) claimExited(r *runner) (everBusy, claimed bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.runners[r.name] != r {
 		return false, false
 	}
 	delete(p.runners, r.name)
+	if r.everBusy && !r.finished {
+		p.assigned = max(0, p.assigned-1)
+	}
 	p.evaluateLocked()
 	return r.everBusy, true
 }

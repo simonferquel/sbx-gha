@@ -27,7 +27,10 @@ type Provisioner interface {
 
 // Instance is the environment of one started runner.
 type Instance interface {
-	// Wait blocks until the runner process has exited.
+	// Wait blocks until the runner process has exited, and returns nil then. It returns a non-nil error
+	// only when the environment is gone or its state can never be known again: implementations retry
+	// transient failures themselves. It also returns when the environment disappears on its own, for
+	// example when its time limit expires. The pool treats any return as the end of the runner.
 	Wait(ctx context.Context) error
 	// Delete removes the environment. It is idempotent.
 	Delete(ctx context.Context) error

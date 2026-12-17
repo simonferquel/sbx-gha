@@ -26,12 +26,17 @@ assigned to each pool and creates or deletes sandboxes to match. It keeps no dat
      `<pool>-<random>`, and a server-side timeout set to delete the sandbox, as a leak guard;
    - starts the runner process in the sandbox, passing the JIT config in the process
      environment only.
-4. The runner takes one job and exits. The controller sees the process exit and deletes the
-   sandbox, and starts a replacement if the target still calls for one. If the runner died
-   before taking a job, the controller also removes its registration from GitHub.
-5. When a start fails, the controller removes the registration GitHub returned, forgets the
-   runner and waits before starting any other runner of that pool: 1 second, doubling after
-   each consecutive failure up to 1 minute. A successful start resets the wait.
+4. The runner takes one job and exits. When the controller sees the process exit it starts a
+   replacement if the target still calls for one, without waiting for the sandbox deletion,
+   and deletes the sandbox. If the runner died before taking a job, the controller also
+   removes its registration from GitHub. A runner whose job GitHub reports completed no longer
+   counts as live, and a runner that exits before that report lowers the cached assigned job
+   count by one until the next statistics arrive, so a finished job never causes a runner to
+   be started and then removed.
+5. A start that takes longer than ten minutes, or fails, removes the registration GitHub
+   returned, forgets the runner and delays the next start of that pool: 1 second, doubling
+   with each failed start, parallel failures included, up to 1 minute. A successful start
+   resets the delay.
 6. When jobs are cancelled and there are more runners than the target, the controller
    removes idle runners only, never those still starting or running a job. It removes the
    registration from GitHub first and deletes the sandbox only once GitHub accepts. If GitHub

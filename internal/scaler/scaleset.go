@@ -10,8 +10,8 @@ import (
 	"github.com/simonferquel/sbx-gha/internal/config"
 )
 
-// defaultRunnerGroupID is the ID GitHub gives the default runner group; the
-// scaleset client offers no lookup for it and its own example hardcodes it.
+// defaultRunnerGroupID is the ID of the default runner group, the one the scaleset example uses.
+// Client.GetRunnerGroupByName is only needed for other groups.
 const defaultRunnerGroupID = 1
 
 // EnsureScaleSet returns the ID of the pool's scale set in the default runner
@@ -52,9 +52,11 @@ func EnsureScaleSet(ctx context.Context, client ScaleSetClient, pool config.Pool
 }
 
 func scaleSetLabels(pool config.Pool) []scaleset.Label {
-	labels := []scaleset.Label{{Name: pool.Name}}
-	for _, name := range pool.Labels {
-		labels = append(labels, scaleset.Label{Name: name})
+	var labels []scaleset.Label
+	for _, name := range append([]string{pool.Name}, pool.Labels...) {
+		if !slices.ContainsFunc(labels, func(l scaleset.Label) bool { return l.Name == name }) {
+			labels = append(labels, scaleset.Label{Name: name})
+		}
 	}
 	return labels
 }

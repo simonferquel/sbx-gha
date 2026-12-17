@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/actions/scaleset"
 
@@ -68,7 +69,9 @@ type fakeGitHub struct {
 	nextID    int64
 	names     map[int64]string
 	removeErr func(call int) error
-	removals  int
+	// firstRemovalGate, when set, blocks the first RemoveRunner call until it is closed.
+	firstRemovalGate <-chan struct{}
+	removals         int
 }
 
 func (g *fakeGitHub) GenerateJitRunnerConfig(_ context.Context, setting *scaleset.RunnerScaleSetJitRunnerSetting, _ int) (*scaleset.RunnerScaleSetJitRunnerConfig, error) {
@@ -82,13 +85,23 @@ func (g *fakeGitHub) GenerateJitRunnerConfig(_ context.Context, setting *scalese
 	}, nil
 }
 
-func (g *fakeGitHub) RemoveRunner(_ context.Context, runnerID int64) error {
+func (g *fakeGitHub) RemoveRunner(ctx context.Context, runnerID int64) error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.removals++
+	call := g.removals
 	g.events.add("remove:%s", g.names[runnerID])
-	if g.removeErr != nil {
-		return g.removeErr(g.removals)
+	removeErr, gate := g.removeErr, g.firstRemovalGate
+	g.mu.Unlock()
+
+	if call == 1 && gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if removeErr != nil {
+		return removeErr(call)
 	}
 	return nil
 }
@@ -116,6 +129,8 @@ type fakeProvisioner struct {
 	events *eventLog
 	// gate, when set before the first start, blocks every start until it is closed.
 	gate <-chan struct{}
+	// ignoreContext makes a blocked start deaf to cancellation, like a provisioner that hangs.
+	ignoreContext bool
 	// fail returns the error of the numbered start (1-based), or nil to let it succeed.
 	fail func(call int) error
 
@@ -143,7 +158,10 @@ func (p *fakeProvisioner) Start(ctx context.Context, req StartRequest) (Instance
 		select {
 		case <-p.gate:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			if !p.ignoreContext {
+				return nil, ctx.Err()
+			}
+			<-p.gate
 		}
 	}
 	if p.fail != nil {
@@ -190,12 +208,14 @@ type fakeInstance struct {
 	events *eventLog
 	exited chan struct{}
 	once   sync.Once
+	// waitErr is what Wait returns once the instance has exited.
+	waitErr error
 }
 
 func (i *fakeInstance) Wait(ctx context.Context) error {
 	select {
 	case <-i.exited:
-		return nil
+		return i.waitErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -204,6 +224,11 @@ func (i *fakeInstance) Wait(ctx context.Context) error {
 func (i *fakeInstance) Delete(context.Context) error {
 	i.events.add("delete:%s", i.name)
 	return nil
+}
+
+func (i *fakeInstance) exitWith(err error) {
+	i.waitErr = err
+	i.exit()
 }
 
 func (i *fakeInstance) exit() {
@@ -232,19 +257,20 @@ func newHarness(t *testing.T, pool config.Pool) *harness {
 		jobs:   &fakeAcquirer{},
 		prov:   &fakeProvisioner{events: events, instances: map[string]*fakeInstance{}},
 	}
-	h.pool = h.newPool(pool, NewStartLimiter(10))
+	h.pool = h.newPool(pool, NewStartLimiter(10), 0)
 	return h
 }
 
-func (h *harness) newPool(pool config.Pool, limiter *StartLimiter) *Pool {
+func (h *harness) newPool(pool config.Pool, limiter *StartLimiter, startTimeout time.Duration) *Pool {
 	p := NewPool(PoolConfig{
-		Pool:        pool,
-		ScaleSetID:  9,
-		GitHub:      h.gh,
-		Jobs:        h.jobs,
-		Provisioner: h.prov,
-		Limiter:     limiter,
-		Logger:      slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Pool:         pool,
+		ScaleSetID:   9,
+		GitHub:       h.gh,
+		Jobs:         h.jobs,
+		Provisioner:  h.prov,
+		Limiter:      limiter,
+		StartTimeout: startTimeout,
+		Logger:       slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	h.t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
 	return p
@@ -277,6 +303,12 @@ func assigned(jobs int) *scaleset.RunnerScaleSetMessage {
 
 func jobStarted(runnerName string) *scaleset.RunnerScaleSetMessage {
 	return &scaleset.RunnerScaleSetMessage{JobStartedMessages: []*scaleset.JobStarted{{RunnerName: runnerName}}}
+}
+
+func jobCompleted(runnerName string, jobs int) *scaleset.RunnerScaleSetMessage {
+	msg := assigned(jobs)
+	msg.JobCompletedMessages = []*scaleset.JobCompleted{{RunnerName: runnerName}}
+	return msg
 }
 
 func linuxPool(minRunners, maxRunners int) config.Pool {

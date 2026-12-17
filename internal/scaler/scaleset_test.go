@@ -151,3 +151,26 @@ func TestEnsureScaleSetReturnsLookupError(t *testing.T) {
 		t.Error("a scale set was created after a failed lookup")
 	}
 }
+
+func TestEnsureScaleSetDropsDuplicateLabels(t *testing.T) {
+	pool := config.Pool{Name: "linux", Labels: []string{"gpu", "linux", "gpu"}}
+
+	created := &fakeScaleSets{}
+	if _, err := EnsureScaleSet(t.Context(), created, pool); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := labelNames(created.created[0].Labels), []string{"linux", "gpu"}; !slices.Equal(got, want) {
+		t.Errorf("created labels = %v, want %v", got, want)
+	}
+
+	existing := &fakeScaleSets{existing: &scaleset.RunnerScaleSet{
+		ID:     7,
+		Labels: []scaleset.Label{{Name: "linux"}, {Name: "gpu"}},
+	}}
+	if _, err := EnsureScaleSet(t.Context(), existing, pool); err != nil {
+		t.Fatal(err)
+	}
+	if len(existing.updated) != 0 {
+		t.Error("the scale set was updated although its labels match the deduplicated ones")
+	}
+}
