@@ -10,6 +10,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const nullTag = "!!null"
+
 // Load reads the configuration file at path, applies the defaults and validates it.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -40,7 +42,14 @@ func decode(data []byte) (*Config, error) {
 	var cfg Config
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
-	if err := decoder.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+	if err := decoder.Decode(&cfg); err != nil {
+		if !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+	} else if err := decoder.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("the file holds more than one YAML document")
+		}
 		return nil, err
 	}
 	var explicit explicitFields
@@ -56,7 +65,8 @@ func applyDefaults(cfg *Config, explicit explicitFields) {
 		cfg.Controller.MaxConcurrentCreates = DefaultMaxConcurrentCreates
 	}
 	for i := range cfg.Pools {
-		if explicit.Pools[i].JobTimeout.IsZero() {
+		jobTimeout := explicit.Pools[i].JobTimeout
+		if jobTimeout.IsZero() || jobTimeout.ShortTag() == nullTag {
 			cfg.Pools[i].JobTimeout = DefaultJobTimeout
 		}
 	}

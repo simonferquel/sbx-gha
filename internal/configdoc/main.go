@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -64,11 +65,13 @@ func generate(root string) ([]byte, error) {
 
 	var out strings.Builder
 	out.WriteString(intro)
-	renderSection(&out, structs, rootType, "")
+	if err := renderSection(&out, structs, rootType, ""); err != nil {
+		return nil, err
+	}
 	return []byte(out.String()), nil
 }
 
-func renderSection(out *strings.Builder, structs map[string]structType, typeName, path string) {
+func renderSection(out *strings.Builder, structs map[string]structType, typeName, path string) error {
 	section := structs[typeName]
 	heading := "`" + path + "`"
 	if path == "" {
@@ -79,43 +82,73 @@ func renderSection(out *strings.Builder, structs map[string]structType, typeName
 	type child struct{ typeName, path string }
 	var children []child
 	for _, field := range section.fields {
-		tag := reflect.StructTag(strings.Trim(field.Tag.Value, "`"))
+		fieldName := fieldGoName(field)
+		tag := structTag(field)
 		name := tag.Get("yaml")
+		if name == "" {
+			return fmt.Errorf("%s.%s has no yaml tag", typeName, fieldName)
+		}
 		fieldPath := strings.TrimPrefix(path+"."+name, ".")
-		typeText, childType, childSuffix := describeType(field.Type, structs)
+		typeText, childType, childSuffix, err := describeType(field.Type, structs)
+		if err != nil {
+			return fmt.Errorf("%s.%s: %w", typeName, fieldName, err)
+		}
 		fmt.Fprintf(out, "| `%s` | %s | %s | %s |\n", name, typeText, requirement(tag.Get("doc")), strings.ReplaceAll(oneLine(field.Doc.Text()), "|", `\|`))
 		if childType != "" {
 			children = append(children, child{childType, fieldPath + childSuffix})
 		}
 	}
 	for _, c := range children {
-		renderSection(out, structs, c.typeName, c.path)
+		if err := renderSection(out, structs, c.typeName, c.path); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func structTag(field *ast.Field) reflect.StructTag {
+	if field.Tag == nil {
+		return ""
+	}
+	return reflect.StructTag(strings.Trim(field.Tag.Value, "`"))
+}
+
+func fieldGoName(field *ast.Field) string {
+	if len(field.Names) == 0 {
+		return "(embedded field)"
+	}
+	return field.Names[0].Name
 }
 
 // describeType returns the reference text of a Go type and, for a struct type,
 // the name of the struct and the suffix its path takes (list entries add "[]").
-func describeType(expr ast.Expr, structs map[string]structType) (text, structName, pathSuffix string) {
+func describeType(expr ast.Expr, structs map[string]structType) (text, structName, pathSuffix string, err error) {
 	switch t := expr.(type) {
 	case *ast.StarExpr:
 		return describeType(t.X, structs)
 	case *ast.ArrayType:
-		text, structName, _ = describeType(t.Elt, structs)
-		return "list of " + text, structName, "[]"
+		text, structName, _, err = describeType(t.Elt, structs)
+		return "list of " + text, structName, "[]", err
 	case *ast.MapType:
-		return "map of strings", "", ""
+		if types.ExprString(t) == "map[string]string" {
+			return "map of strings", "", "", nil
+		}
 	case *ast.SelectorExpr:
-		return "duration, for example `2h30m`", "", ""
+		if types.ExprString(t) == "time.Duration" {
+			return "duration, for example `2h30m`", "", "", nil
+		}
 	case *ast.Ident:
 		if _, ok := structs[t.Name]; ok {
-			return "object", t.Name, ""
+			return "object", t.Name, "", nil
 		}
-		if t.Name == "string" {
-			return "string", "", ""
+		switch t.Name {
+		case "string":
+			return "string", "", "", nil
+		case "int", "int64":
+			return "integer", "", "", nil
 		}
-		return "integer", "", ""
 	}
-	return "", "", ""
+	return "", "", "", fmt.Errorf("type %s is not supported by the generator", types.ExprString(expr))
 }
 
 func requirement(docTag string) string {

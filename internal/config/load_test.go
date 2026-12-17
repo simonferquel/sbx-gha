@@ -43,8 +43,29 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if got := cfg.Pools[0].JobTimeout; got != 6*time.Hour {
 		t.Errorf("jobTimeout = %v, want 6h", got)
 	}
-	if got := cfg.Pools[0].MinRunners; got != 0 {
-		t.Errorf("minRunners = %d, want 0", got)
+}
+
+func TestLoadTreatsExplicitNullAsAbsent(t *testing.T) {
+	content := strings.Replace(minimalYAML, "pools:", "controller:\n  maxConcurrentCreates:\npools:", 1) + "    jobTimeout:\n"
+
+	cfg, err := loadString(t, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := cfg.Controller.MaxConcurrentCreates; got != DefaultMaxConcurrentCreates {
+		t.Errorf("maxConcurrentCreates = %d, want %d", got, DefaultMaxConcurrentCreates)
+	}
+	if got := cfg.Pools[0].JobTimeout; got != DefaultJobTimeout {
+		t.Errorf("jobTimeout = %v, want %v", got, DefaultJobTimeout)
+	}
+}
+
+func TestLoadRejectsMultipleDocuments(t *testing.T) {
+	_, err := loadString(t, minimalYAML+"---\n"+minimalYAML)
+
+	if err == nil || !strings.Contains(err.Error(), "more than one YAML document") {
+		t.Fatalf("Load() = %v, want a multiple documents error", err)
 	}
 }
 

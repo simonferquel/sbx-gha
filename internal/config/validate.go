@@ -67,6 +67,9 @@ func validateURL(raw string) error {
 	if u.Scheme != "https" || u.Host == "" {
 		return errors.New("must be an absolute https URL")
 	}
+	if u.User != nil {
+		return errors.New("must not contain credentials")
+	}
 	if strings.Trim(u.Path, "/") == "" {
 		return errors.New("must have a path, such as the organization or repository name")
 	}

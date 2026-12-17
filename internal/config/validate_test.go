@@ -51,6 +51,7 @@ func TestValidateReportsProblemAtPath(t *testing.T) {
 		{"missing url", func(c *Config) { c.GitHub.URL = "" }, "github.url"},
 		{"http url", func(c *Config) { c.GitHub.URL = "http://github.com/my-org" }, "github.url"},
 		{"relative url", func(c *Config) { c.GitHub.URL = "github.com/my-org" }, "github.url"},
+		{"url with credentials", func(c *Config) { c.GitHub.URL = "https://user:token@github.com/my-org" }, "github.url"},
 		{"url without path", func(c *Config) { c.GitHub.URL = "https://github.com/" }, "github.url"},
 		{"app without client id", func(c *Config) { c.GitHub.App = &GitHubApp{InstallationID: 1, PrivateKeyFile: "k"} }, "github.app.clientID"},
 		{"app without installation id", func(c *Config) { c.GitHub.App = &GitHubApp{ClientID: "i", PrivateKeyFile: "k"} }, "github.app.installationID"},
