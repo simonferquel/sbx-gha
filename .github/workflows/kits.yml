@@ -50,6 +50,25 @@ jobs:
       - name: Smoke-test the runner image
         run: make kits-smoke
 
+  build-multiplatform:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: kit-builder
+      - uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7 # v3.0.0-m.14
+        with:
+          version: ${{ env.KIT_TCK_VERSION }}
+          sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
+      - name: Build both kits for both platforms, as publishing does
+        run: make kits KIT_PLATFORM=linux/amd64,linux/arm64
+      - name: Validate the multi-platform kits with kit-tck
+        run: make kits-validate
+
   publish:
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -58,11 +77,11 @@ jobs:
     concurrency:
       group: kits-publish
       cancel-in-progress: false
-    env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - name: Require Docker Hub credentials
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           missing=0
           for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
@@ -79,13 +98,13 @@ jobs:
           name: kit-builder
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          username: ${{ env.DOCKERHUB_USERNAME }}
-          password: ${{ env.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7 # v3.0.0-m.14
         with:
           version: ${{ env.KIT_TCK_VERSION }}
           sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
-      - name: Push and validate each kit
+      - name: Push each kit under an immutable tag, validate it, then move the floating tags
         run: |
           set -euo pipefail
           for kit in runner dockerd; do
@@ -95,10 +114,15 @@ jobs:
             else
               version=$(yq '.version' "$descriptor")
             fi
+            immutable_tag="$kit-$version-${GITHUB_SHA::7}"
             docker buildx build --builder kit-builder "kits/$kit" -f "$descriptor" \
               --platform linux/amd64,linux/arm64 --provenance=mode=min --push \
               --metadata-file "$RUNNER_TEMP/$kit-metadata.json" \
-              -t "$KIT_REPOSITORY:$kit-$version" -t "$KIT_REPOSITORY:$kit-latest"
+              -t "$KIT_REPOSITORY:$immutable_tag"
             digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/$kit-metadata.json")
             kit-tck validate "$KIT_REPOSITORY@$digest"
+            docker buildx imagetools create \
+              -t "$KIT_REPOSITORY:$kit-$version" -t "$KIT_REPOSITORY:$kit-latest" \
+              "$KIT_REPOSITORY@$digest"
+            kit-tck validate "$KIT_REPOSITORY:$kit-latest"
           done

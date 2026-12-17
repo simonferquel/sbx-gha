@@ -6,11 +6,19 @@ sbx-gha runners run in Docker cloud sandboxes composed from
 
 | Kit | Kind | Published tags |
 |-----|------|----------------|
-| `kits/runner` | workload | `docker.io/simonferquel/sbx-gha:runner-<version>`, `:runner-latest` |
-| `kits/dockerd` | mixin | `docker.io/simonferquel/sbx-gha:dockerd-<version>`, `:dockerd-latest` |
+| `kits/runner` | workload | `docker.io/simonferquel/sbx-gha:runner-<version>-<short sha>`, `:runner-<version>`, `:runner-latest` |
+| `kits/dockerd` | mixin | `docker.io/simonferquel/sbx-gha:dockerd-<version>-<short sha>`, `:dockerd-<version>`, `:dockerd-latest` |
 
 Both live in one Docker Hub repository and are told apart by the tag prefix. The runner kit's
 version is the GitHub Actions runner version it contains. The `dockerd` kit has its own version.
+
+Each tag form has a different guarantee:
+
+- `<kit>-<version>-<short sha>` is immutable: it names the build of that commit and is never moved.
+- `<kit>-<version>` is moved to the latest validated build of that version.
+- `<kit>-latest` is moved to the latest validated build.
+
+A pool that needs reproducible sandboxes should reference the immutable tag or an image digest.
 
 **The kits have not yet been exercised on real cloud sandboxes; this page will be updated when they are.**
 They are built, validated with `kit-tck` and smoke-tested with plain `docker run` in CI.
@@ -113,13 +121,14 @@ RUN set -eu; \
     curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz"; \
     echo "${sha}  /tmp/go.tgz" | sha256sum -c -; \
     tar -C /usr/local -xzf /tmp/go.tgz; \
-    rm /tmp/go.tgz; \
-    echo 'export PATH=$PATH:/usr/local/go/bin' >> /etc/sandbox-persistent.sh
+    rm /tmp/go.tgz
+ENV PATH=$PATH:/usr/local/go/bin
 USER agent
 ```
 
-`/etc/sandbox-persistent.sh` is the `BASH_ENV` file, so the `PATH` change applies to the runner's
-shell steps. Publish the result to a registry the sandbox service can pull from and list it in the pool
+`ENV PATH` is part of the image configuration, so the `PATH` change is not limited to bash. (Appending to
+`/etc/sandbox-persistent.sh`, the `BASH_ENV` file, would only reach bash steps, not `sh` steps or JavaScript
+actions.) Publish the result to a registry the sandbox service can pull from and list it in the pool
 instead of the runner kit.
 
 ## Building and validating locally
@@ -138,10 +147,19 @@ These targets are not part of `make verify`, because Docker is not available eve
 ## Publishing
 
 `.github/workflows/kits.yml` builds, validates and smoke-tests the kits on pull requests that touch
-`kits/`. On pushes to `main` that touch `kits/`, and on manual runs, it pushes both kits for amd64 and
-arm64 to `docker.io/simonferquel/sbx-gha` using the repository secrets `DOCKERHUB_USERNAME` and
-`DOCKERHUB_TOKEN`, then validates the pushed digests. The publish job fails with an error naming the
-missing secret when either is not set.
+`kits/`, natively on amd64 and arm64. A further pull-request job builds both kits for both platforms
+exactly as publishing does (arm64 under emulation) into OCI layouts without pushing, and validates
+them, so a failure that only shows in a multi-platform build appears on the pull request.
+
+On pushes to `main` that touch `kits/`, and on manual runs, the publish job uses the repository secrets
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` and does, for each kit:
+
+1. Pushes the multi-platform image under the immutable tag `<kit>-<version>-<short sha>`.
+2. Runs `kit-tck validate` on the pushed digest.
+3. Points `<kit>-<version>` and `<kit>-latest` at that same digest, without rebuilding, and validates the result.
+
+The floating tags therefore never move to an image that failed validation. The publish job fails with an
+error naming the missing secret when either is not set.
 
 ## Not yet verified
 
@@ -149,4 +167,5 @@ These can only be checked on a real cloud sandbox:
 
 - Whether the runner's .NET and Node runtimes trust the sandbox's proxy CA.
 - Whether the service grants `long-running@1`, `dockerd@1` and unrestricted egress.
+- Whether processes the controller starts in the sandbox inherit the image's `ENV` (the Go example relies on it for `PATH`).
 - Whether the service accepts the staged descriptor layer of the declaration-only mixin.

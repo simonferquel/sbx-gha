@@ -38,6 +38,7 @@ check "runner binary runs and matches the declared version" \
   expect_equal "$(cd "$runner_dir" && ./config.sh --version)" "$declared_version"
 check "git"                      git --version
 check "docker cli"               docker --version
+check "docker engine binary"     dockerd --version
 check "docker buildx"            docker buildx version
 check "docker compose"           docker compose version
 check "passwordless sudo"        sudo -n true

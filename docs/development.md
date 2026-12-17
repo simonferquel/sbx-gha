@@ -52,5 +52,6 @@ When you bump an action or the linter version, update the pinned SHA and the ver
 
 `.github/workflows/kits.yml` is separate from `ci.yml`. On pull requests touching `kits/` it builds
 both kits natively on amd64 and arm64 runners, validates them with `kit-tck` and smoke-tests the
-runner image, with read-only permissions and no secrets. On `main` it also publishes the kits; that
+runner image. A separate job builds and validates both kits for both platforms, without pushing, as
+publishing does. These jobs have read-only permissions and no secrets. On `main` it also publishes the kits; that
 job alone uses the Docker Hub secrets. See [kits.md](kits.md#publishing).
