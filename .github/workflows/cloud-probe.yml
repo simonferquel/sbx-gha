@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PROBE_PHASES: "BCD"
-  PROBE_KITS: "ubuntu ubuntu/ubuntu-dockerd"
+  PROBE_PHASES: "BCE"
+  PROBE_KITS: "ubuntu ubuntu/ubuntu-p ubuntu/ubuntu-dockerd ubuntu/ubuntu-dockeropt home-file-p dockerd-nodeps dockerd-opt"
   PROBE_OUT: ${{ github.workspace }}/probe/out
 
 jobs:
@@ -75,6 +75,13 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe unattended-check
 
+      - name: Phase B - kit combinations (resolve only)
+        if: contains(env.PROBE_PHASES, 'B')
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: $RUNNER_TEMP/probe kit-combos
       - name: Phase B - custom kit
         if: contains(env.PROBE_PHASES, 'B')
         continue-on-error: true

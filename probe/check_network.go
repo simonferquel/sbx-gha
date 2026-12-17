@@ -40,15 +40,8 @@ func checkNetwork(ctx context.Context, rep *Report) error {
 	if err != nil {
 		return err
 	}
-	variants := []struct {
-		key  string
-		tags []string
-	}{
-		{"default_policy", []string{"ubuntu"}},
-		{"broad_policy_mixin", []string{"ubuntu", "net-broad"}},
-	}
-	for _, v := range variants {
-		kitRun(ctx, c, rep, v.key, "net", sandbox.SizeMicro, kitSpecOptions(v.tags...), func(box *sandbox.Sandbox, entry map[string]any) {
+	probeNetwork := func(box *sandbox.Sandbox, entry map[string]any) {
+		{
 			args := append([]string{"-c", networkScript, "probe"}, networkHosts...)
 			cmd := box.Command("bash", args...)
 			out, err := cmd.CombinedOutput(ctx)
@@ -57,7 +50,9 @@ func checkNetwork(ctx context.Context, rep *Report) error {
 				out, err := box.Command("env").CombinedOutput(ctx)
 				return execResult{Out: scrubEnvValues(string(out)), Error: describeErr(err)}
 			}()
-		})
+		}
 	}
+	kitRun(ctx, c, rep, "default_policy", "net", sandbox.SizeMicro, kitSpecOptions("ubuntu"), probeNetwork)
+	kitRunWithMixins(ctx, c, rep, "broad_policy_mixin", "net", sandbox.SizeMicro, []string{"net-broad"}, probeNetwork)
 	return nil
 }

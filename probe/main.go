@@ -18,6 +18,7 @@ var checks = map[string]check{
 	"listing":          checkListing,
 	"unattended-check": checkUnattendedCheck,
 	"cleanup":          checkCleanup,
+	"kit-combos":       checkKitCombos,
 	"custom-kit":       checkCustomKit,
 	"docker":           checkDocker,
 	"mixins":           checkMixins,

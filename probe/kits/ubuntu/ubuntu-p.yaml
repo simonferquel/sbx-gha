@@ -1,0 +1,21 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: workload
+displayName: probe ubuntu
+description: Ubuntu 24.04 probe workload; Docker engine binaries, no engine request.
+dockerfile: ubuntu.dockerfile
+licenses:
+  - Apache-2.0
+version: "24.04"
+provides:
+  - probe-ubuntu-wl
+
+providesFrom:
+  bash: /usr/bin/bash
+  curl: /usr/bin/curl
+  docker: /usr/bin/docker
+  docker-engine: /usr/bin/dockerd
+  git: /usr/bin/git
+
+capabilities:
+  - type: com.docker.sandbox/sbx@1

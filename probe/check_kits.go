@@ -38,7 +38,7 @@ func pushedDigest(stem string) string {
 }
 
 // kitRun resolves a composition, creates a sandbox from it, runs fn, and deletes the sandbox.
-func kitRun(ctx context.Context, c *sandbox.Client, rep *Report, key, suffix string, size sandbox.Size, extra []sandbox.SpecOption, fn func(box *sandbox.Sandbox, entry map[string]any)) {
+func kitRun(ctx context.Context, c *sandbox.Client, rep *Report, key, suffix string, size sandbox.Size, extra []sandbox.SpecOption, fn func(box *sandbox.Sandbox, entry map[string]any)) (created bool, createErr string) {
 	entry := map[string]any{}
 	defer func() { rep.Set(key, entry) }()
 	comp, err := c.Kits.Resolve(ctx, sandbox.NewSpec(extra...))
@@ -52,7 +52,7 @@ func kitRun(ctx context.Context, c *sandbox.Client, rep *Report, key, suffix str
 	if err != nil {
 		entry["create_error"] = describeErr(err)
 		rep.Logf("%s: create refused/failed: %s", key, describeErr(err))
-		return
+		return false, describeErr(err)
 	}
 	entry["info"] = boxInfo(box)
 	fn(box, entry)
@@ -60,6 +60,64 @@ func kitRun(ctx context.Context, c *sandbox.Client, rep *Report, key, suffix str
 	entry["delete_ms"] = deleteMs
 	entry["delete_error"] = describeErr(err)
 	rep.Logf("%s done: create=%dms", key, timing.ReadyMs)
+	return true, ""
+}
+
+const shellRef = "oci://docker.io/sbx/shell:latest"
+
+type workloadChoice struct {
+	name string
+	opt  sandbox.SpecOption
+}
+
+var workloadCandidates = []workloadChoice{
+	{"ubuntu", sandbox.WithSpecKit(kitRef("ubuntu"))},
+	{"ubuntu-p", sandbox.WithSpecKit(kitRef("ubuntu-p"))},
+	{"shell", sandbox.WithSpecKit(shellRef)},
+}
+
+// kitRunWithMixins tries each candidate workload until the service accepts the composition with the mixins.
+func kitRunWithMixins(ctx context.Context, c *sandbox.Client, rep *Report, key, suffix string, size sandbox.Size, mixinTags []string, fn func(box *sandbox.Sandbox, entry map[string]any)) {
+	for _, w := range workloadCandidates {
+		opts := append([]sandbox.SpecOption{w.opt}, kitSpecOptions(mixinTags...)...)
+		created, createErr := kitRun(ctx, c, rep, key+"/via-"+w.name, suffix, size, opts, fn)
+		if created || !strings.Contains(createErr, "must refer to valid published V3") {
+			return
+		}
+	}
+}
+
+var comboWorkloads = []string{"shell", "ubuntu", "ubuntu-p", "ubuntu-dockeropt"}
+var comboMixins = []string{"longrun", "home-file", "home-file-p", "dockerd-nodeps", "dockerd-opt", "net-broad"}
+
+func checkKitCombos(ctx context.Context, rep *Report) error {
+	c, err := newClient(newRecorder())
+	if err != nil {
+		return err
+	}
+	results := map[string]any{}
+	for _, w := range comboWorkloads {
+		ref := kitRef(w)
+		if w == "shell" {
+			ref = shellRef
+		}
+		for _, m := range append([]string{""}, comboMixins...) {
+			opts := []sandbox.SpecOption{sandbox.WithSpecKit(ref)}
+			if m != "" {
+				opts = append(opts, sandbox.WithSpecKit(kitRef(m)))
+			}
+			comp, err := c.Kits.Resolve(ctx, sandbox.NewSpec(opts...))
+			entry := map[string]any{}
+			if err != nil {
+				entry["refused"] = describeErr(err)
+			} else {
+				entry["ok"] = describeComposition(comp)["kits"]
+			}
+			results[w+" + "+m] = entry
+		}
+	}
+	rep.Set("resolve_matrix", results)
+	return nil
 }
 
 const identityScript = `id; echo "sudo -n true: $(sudo -n true 2>&1 && echo ok)"; echo "home=$HOME shell=$SHELL"; grep PRETTY_NAME /etc/os-release; command -v dotnet-https-probe docker node git curl openssl; uname -m; echo "BASH_ENV=${BASH_ENV:-}"; ls -ld /home/agent /home/agent/workspace`
@@ -96,9 +154,6 @@ func checkCustomKit(ctx context.Context, rep *Report) error {
 	} else {
 		rep.Set("by_digest", "no digest recorded for ubuntu")
 	}
-	kitRun(ctx, c, rep, "by_tag_and_same_repo_mixin", "kit-mixin", sandbox.SizeMicro, kitSpecOptions("ubuntu", "home-file"), func(box *sandbox.Sandbox, entry map[string]any) {
-		entry["file"] = sh(ctx, box, "", "ls -l /home/agent/probe-a.txt; cat /home/agent/probe-a.txt")
-	})
 	kitRun(ctx, c, rep, "nonexistent_tag", "kit-missing", sandbox.SizeMicro, kitSpecOptions("does-not-exist"), func(*sandbox.Sandbox, map[string]any) {})
 	return nil
 }
@@ -107,7 +162,7 @@ const dockerScript = `set +e
 echo "## id"; id
 echo "## socket"; ls -l /var/run/docker.sock 2>&1
 echo "## docker version"; timeout 60 docker version --format 'client={{.Client.Version}} server={{.Server.Version}}' 2>&1
-echo "## hello-world"; timeout 180 docker run --rm hello-world 2>&1 | head -4; echo "exit=${PIPESTATUS[0]}"
+echo "## hello-world"; out=$(timeout 180 docker run --rm hello-world 2>&1); echo "exit=$? hello-line=$(echo "$out" | grep -c 'Hello from Docker')"
 echo "## build"; printf 'FROM busybox:stable\nRUN echo built-in-sandbox\n' | timeout 180 docker build -t smoke - 2>&1 | tail -4; echo "exit=${PIPESTATUS[1]}"
 echo "## published port"; timeout 180 docker run -d --name web -p 18080:80 nginx:alpine 2>&1 | tail -2
 for i in 1 2 3 4 5 6 7 8; do code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:18080/); [ "$code" = 200 ] && break; sleep 1; done
@@ -124,14 +179,18 @@ func checkDocker(ctx context.Context, rep *Report) error {
 		key  string
 		tags []string
 	}{
-		{"a_dockerd_in_workload", []string{"ubuntu-dockerd"}},
-		{"b_dockerd_in_mixin", []string{"ubuntu", "dockerd"}},
+		{"a_dockerd_required_in_workload", []string{"ubuntu-dockerd"}},
+		{"a2_dockerd_optional_in_workload", []string{"ubuntu-dockeropt"}},
 		{"c_baseline_no_dockerd", []string{"ubuntu"}},
 	}
+	probeDocker := func(box *sandbox.Sandbox, entry map[string]any) {
+		entry["docker"] = sh(ctx, box, "", dockerScript)
+	}
 	for _, v := range variants {
-		kitRun(ctx, c, rep, v.key, "docker", sandbox.SizeSmall, kitSpecOptions(v.tags...), func(box *sandbox.Sandbox, entry map[string]any) {
-			entry["docker"] = sh(ctx, box, "", dockerScript)
-		})
+		kitRun(ctx, c, rep, v.key, "docker", sandbox.SizeSmall, kitSpecOptions(v.tags...), probeDocker)
+	}
+	for _, mixin := range []string{"dockerd", "dockerd-nodeps", "dockerd-opt"} {
+		kitRunWithMixins(ctx, c, rep, "b_dockerd_in_mixin_"+mixin, "docker", sandbox.SizeSmall, []string{mixin}, probeDocker)
 	}
 	return nil
 }
@@ -158,7 +217,7 @@ func checkMixins(ctx context.Context, rep *Report) error {
 	}
 	for _, mc := range cases {
 		mc := mc
-		kitRun(ctx, c, rep, "mixin_"+mc.key, "mixin-"+strings.SplitN(mc.key, "_", 2)[0], sandbox.SizeMicro, kitSpecOptions("ubuntu", mc.mixin), func(box *sandbox.Sandbox, entry map[string]any) {
+		kitRunWithMixins(ctx, c, rep, "mixin_"+mc.key, "mixin-"+strings.SplitN(mc.key, "_", 2)[0], sandbox.SizeMicro, []string{mc.mixin}, func(box *sandbox.Sandbox, entry map[string]any) {
 			entry["probe"] = sh(ctx, box, "", mc.script)
 			if mc.key == "f_mixin_env" {
 				entry["direct_env_command"] = func() execResult {
