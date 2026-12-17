@@ -1,0 +1,456 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/actions/scaleset"
+	sandbox "github.com/docker/sandbox-sdk/go"
+
+	"github.com/simonferquel/sbx-gha/internal/config"
+)
+
+// These tests run the controller binary against the private repository e2eRepository and the Docker cloud
+// sandbox service. The only things they create, and the only things they delete, are the resources of one pool
+// named after the run: its scale set, its runners, its sandboxes and the workflow runs dispatched for it.
+const (
+	runnerKit          = "docker.io/simonferquel/sbx-gha:runner-latest"
+	testBudget         = 13 * time.Minute
+	poolStartTimeout   = 90 * time.Second
+	jobTimeLimit       = 8 * time.Minute
+	settleTime         = 60 * time.Second
+	shutdownTimeout    = 60 * time.Second
+	cleanupTimeout     = 150 * time.Second
+	runLookupTimeout   = 90 * time.Second
+	runPollInterval    = 10 * time.Second
+	sandboxPollPeriod  = 3 * time.Second
+	defaultRunnerGroup = 1
+)
+
+type credentials struct {
+	dockerUsername, dockerPAT, githubToken string
+}
+
+func credentialsOrSkip(t *testing.T) credentials {
+	t.Helper()
+	creds := credentials{
+		dockerUsername: os.Getenv("SBX_GHA_DOCKER_USERNAME"),
+		dockerPAT:      os.Getenv("SBX_GHA_DOCKER_PAT"),
+		githubToken:    os.Getenv("SBX_GHA_GITHUB_TOKEN"),
+	}
+	if creds.dockerUsername == "" || creds.dockerPAT == "" || creds.githubToken == "" {
+		t.Skip("SBX_GHA_DOCKER_USERNAME, SBX_GHA_DOCKER_PAT and SBX_GHA_GITHUB_TOKEN must all be set")
+	}
+	return creds
+}
+
+// runID identifies the run: the CI run and attempt, SBX_GHA_E2E_RUN_ID for a manual cleanup, or the time.
+func runID(t *testing.T, cleaning bool) string {
+	t.Helper()
+	if id := os.Getenv("GITHUB_RUN_ID"); id != "" {
+		return id + "-" + os.Getenv("GITHUB_RUN_ATTEMPT")
+	}
+	if id := os.Getenv("SBX_GHA_E2E_RUN_ID"); id != "" {
+		return id
+	}
+	if cleaning {
+		t.Skip("neither GITHUB_RUN_ID nor SBX_GHA_E2E_RUN_ID is set: there is no run to clean up")
+	}
+	return fmt.Sprintf("local-%d", time.Now().Unix())
+}
+
+type harness struct {
+	t         *testing.T
+	creds     credentials
+	pool      string
+	github    *githubAPI
+	sandboxes *poolSandboxes
+}
+
+func newHarness(t *testing.T, cleaning bool) *harness {
+	t.Helper()
+	creds := credentialsOrSkip(t)
+	pool := "e2e-" + runID(t, cleaning)
+	if len(pool) > config.MaxPoolNameLength {
+		t.Fatalf("pool name %q is longer than %d characters", pool, config.MaxPoolNameLength)
+	}
+	client, err := sandbox.NewCloudClient(sandbox.PATAuth(creds.dockerUsername, creds.dockerPAT))
+	if err != nil {
+		t.Fatalf("NewCloudClient: %v", err)
+	}
+	t.Logf("pool: %s", pool)
+	return &harness{t: t, creds: creds, pool: pool, github: newGitHubAPI(creds.githubToken), sandboxes: newPoolSandboxes(client, pool)}
+}
+
+func (h *harness) in(t *testing.T) *harness {
+	scoped := *h
+	scoped.t = t
+	return &scoped
+}
+
+func (h *harness) runnerNamePattern() *regexp.Regexp {
+	return regexp.MustCompile("^" + regexp.QuoteMeta(h.pool) + "-[0-9a-f]{8}$")
+}
+
+func (h *harness) markerPrefix() string { return h.pool + "-" }
+
+// cleanup removes what the run created. Every step runs, whatever the others returned.
+func (h *harness) cleanup(ctx context.Context) error {
+	return errors.Join(h.cancelRuns(ctx), h.deleteSandboxes(ctx), h.removeRunners(ctx), h.deleteScaleSet(ctx))
+}
+
+func (h *harness) cancelRuns(ctx context.Context) error {
+	runs, err := h.github.listRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("cleanup: listing workflow runs: %w", err)
+	}
+	var failures []error
+	for _, run := range runs {
+		if run.Status == "completed" || !strings.HasPrefix(run.Title, h.markerPrefix()) {
+			continue
+		}
+		h.t.Logf("cleanup: cancelling workflow run %d (%s)", run.ID, run.Title)
+		if err := h.github.cancelRun(ctx, run.ID); err != nil {
+			failures = append(failures, fmt.Errorf("cleanup: %w", err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (h *harness) deleteSandboxes(ctx context.Context) error {
+	deleted, err := h.sandboxes.deleteAll(ctx)
+	for _, name := range deleted {
+		h.t.Logf("cleanup: deleted sandbox %s", name)
+	}
+	if err != nil {
+		return fmt.Errorf("cleanup: %w", err)
+	}
+	return nil
+}
+
+func (h *harness) removeRunners(ctx context.Context) error {
+	runners, err := h.github.listRunners(ctx)
+	if err != nil {
+		return fmt.Errorf("cleanup: listing runners: %w", err)
+	}
+	pattern := h.runnerNamePattern()
+	var failures []error
+	for _, runner := range runners {
+		if !pattern.MatchString(runner.Name) {
+			continue
+		}
+		h.t.Logf("cleanup: removing runner %s", runner.Name)
+		if err := h.github.deleteRunner(ctx, runner.ID); err != nil {
+			failures = append(failures, fmt.Errorf("cleanup: %w", err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (h *harness) deleteScaleSet(ctx context.Context) error {
+	client, err := scaleset.NewClientWithPersonalAccessToken(scaleset.NewClientWithPersonalAccessTokenConfig{
+		GitHubConfigURL:     e2eRepoURL,
+		PersonalAccessToken: h.creds.githubToken,
+		SystemInfo:          scaleset.SystemInfo{System: "sbx-gha", Subsystem: "e2e-test"},
+	})
+	if err != nil {
+		return fmt.Errorf("cleanup: scale set client: %w", err)
+	}
+	found, err := client.GetRunnerScaleSet(ctx, defaultRunnerGroup, h.pool)
+	if err != nil {
+		return fmt.Errorf("cleanup: looking up scale set %s: %w", h.pool, err)
+	}
+	if found == nil {
+		return nil
+	}
+	h.t.Logf("cleanup: deleting scale set %s (%d)", h.pool, found.ID)
+	if err := client.DeleteRunnerScaleSet(ctx, found.ID); err != nil {
+		return fmt.Errorf("cleanup: deleting scale set %s: %w", h.pool, err)
+	}
+	return nil
+}
+
+func (h *harness) runCleanup() {
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	if err := h.cleanup(ctx); err != nil {
+		h.t.Errorf("%v", err)
+	}
+}
+
+func controllerBinary(t *testing.T) string {
+	t.Helper()
+	if path := os.Getenv("SBX_GHA_E2E_BINARY"); path != "" {
+		return path
+	}
+	path := filepath.Join(t.TempDir(), "sbx-gha")
+	build := exec.Command("go", "build", "-o", path, "github.com/simonferquel/sbx-gha/cmd/sbx-gha")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the controller: %v\n%s", err, output)
+	}
+	return path
+}
+
+func writeConfig(t *testing.T, pool string) string {
+	t.Helper()
+	content := fmt.Sprintf(`github:
+  url: %s
+pools:
+  - name: %s
+    kits:
+      - %s
+    size: small
+    minRunners: 0
+    maxRunners: 2
+    jobTimeout: 10m
+`, e2eRepoURL, pool, runnerKit)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("writing the configuration: %v", err)
+	}
+	return path
+}
+
+type finishedJob struct {
+	run         workflowRun
+	runnerName  string
+	completedAt time.Time
+}
+
+// runJobs dispatches one job per marker at the same time and waits for all of them to complete successfully.
+func (h *harness) runJobs(ctx context.Context, markers ...string) ([]finishedJob, error) {
+	for _, marker := range markers {
+		if err := h.github.dispatch(ctx, h.pool, marker); err != nil {
+			return nil, err
+		}
+		h.t.Logf("dispatched a job with marker %s", marker)
+	}
+	finished := make([]finishedJob, 0, len(markers))
+	waitCtx, cancel := context.WithTimeout(ctx, jobTimeLimit)
+	defer cancel()
+	for _, marker := range markers {
+		run, err := h.awaitRun(waitCtx, marker)
+		if err != nil {
+			return nil, err
+		}
+		completedAt := time.Now()
+		jobs, err := h.github.jobs(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		if run.Conclusion != "success" {
+			h.logFailedJobs(ctx, run, jobs)
+			return nil, fmt.Errorf("workflow run %d (%s) concluded %q", run.ID, marker, run.Conclusion)
+		}
+		if len(jobs) != 1 {
+			return nil, fmt.Errorf("workflow run %d has %d jobs, want 1", run.ID, len(jobs))
+		}
+		finished = append(finished, finishedJob{run: run, runnerName: jobs[0].RunnerName, completedAt: completedAt})
+		h.t.Logf("workflow run %d (%s) succeeded on runner %s", run.ID, marker, jobs[0].RunnerName)
+	}
+	return finished, nil
+}
+
+func (h *harness) awaitRun(ctx context.Context, marker string) (workflowRun, error) {
+	lookup, cancel := context.WithTimeout(ctx, runLookupTimeout)
+	defer cancel()
+	var run workflowRun
+	for {
+		found, ok, err := h.github.findRun(lookup, marker)
+		if err != nil {
+			return workflowRun{}, err
+		}
+		if ok {
+			run = found
+			break
+		}
+		if !pause(lookup, 5*time.Second) {
+			return workflowRun{}, fmt.Errorf("no workflow run with marker %s appeared", marker)
+		}
+	}
+	lastStatus := ""
+	for {
+		current, err := h.github.run(ctx, run.ID)
+		if err != nil {
+			return workflowRun{}, err
+		}
+		if current.Status != lastStatus {
+			h.t.Logf("workflow run %d (%s): %s", run.ID, marker, current.Status)
+			lastStatus = current.Status
+		}
+		if current.Status == "completed" {
+			return current, nil
+		}
+		if !pause(ctx, runPollInterval) {
+			return workflowRun{}, fmt.Errorf("workflow run %d (%s) did not complete within %v: last status %s", run.ID, marker, jobTimeLimit, current.Status)
+		}
+	}
+}
+
+func (h *harness) logFailedJobs(ctx context.Context, run workflowRun, jobs []workflowJob) {
+	for _, job := range jobs {
+		if job.Conclusion == "success" {
+			continue
+		}
+		tail, err := h.github.jobLogTail(ctx, job.ID, 60)
+		if err != nil {
+			h.t.Logf("job %q of run %d: status %s, conclusion %q, no log: %v", job.Name, run.ID, job.Status, job.Conclusion, err)
+			continue
+		}
+		h.t.Logf("job %q of run %d: status %s, conclusion %q, log tail:\n%s", job.Name, run.ID, job.Status, job.Conclusion, tail)
+	}
+}
+
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func startedRunners(events []Event) []string {
+	var names []string
+	for _, event := range events {
+		if event.RunnerStarted() {
+			names = append(names, event.Attrs["runner"])
+		}
+	}
+	return names
+}
+
+// checkRunners requires the runners the controller started after offset to be exactly the runners that ran the jobs.
+func checkRunners(t *testing.T, ctl *controllerProcess, offset int, jobs []finishedJob) {
+	t.Helper()
+	started := startedRunners(ctl.events.since(offset))
+	var ran []string
+	for _, job := range jobs {
+		ran = append(ran, job.runnerName)
+	}
+	slices.Sort(started)
+	slices.Sort(ran)
+	if !slices.Equal(started, ran) {
+		t.Errorf("the controller started runners %v, the jobs ran on %v", started, ran)
+	}
+	if len(jobs) > 1 && len(slices.Compact(slices.Clone(ran))) != len(ran) {
+		t.Errorf("the jobs did not run on distinct runners: %v", ran)
+	}
+}
+
+func (h *harness) checkRunnersGone(ctx context.Context, ctl *controllerProcess, offset int, jobs []finishedJob) {
+	t := h.t
+	t.Helper()
+	for _, job := range jobs {
+		if _, err := ctl.waitForEvent(ctx, offset, settleTime, func(e Event) bool {
+			return e.Message == "runner exited" && e.Attrs["runner"] == job.runnerName && e.Attrs["tookJob"] == "true"
+		}, nil); err != nil {
+			t.Errorf("runner %s: no exit after its job: %v", job.runnerName, err)
+		}
+		if err := h.waitSandboxGone(ctx, job.runnerName, settleTime); err != nil {
+			t.Error(err)
+		}
+	}
+	last := slices.MaxFunc(jobs, func(a, b finishedJob) int { return a.completedAt.Compare(b.completedAt) })
+	if !pause(ctx, time.Until(last.completedAt.Add(settleTime))) {
+		t.Fatalf("the test ran out of time before the sandbox check: %v", ctx.Err())
+	}
+	names, err := h.sandboxes.names(ctx)
+	if err != nil {
+		t.Fatalf("listing the sandboxes of the pool: %v", err)
+	}
+	if len(names) > 0 {
+		t.Errorf("sandboxes of the pool remain %v after the jobs completed: %v", settleTime, names)
+	}
+}
+
+func (h *harness) waitSandboxGone(ctx context.Context, name string, timeout time.Duration) error {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		exists, err := h.sandboxes.exists(waitCtx, name)
+		if err != nil && waitCtx.Err() == nil {
+			return fmt.Errorf("looking up sandbox %s: %w", name, err)
+		}
+		if err == nil && !exists {
+			return nil
+		}
+		if !pause(waitCtx, sandboxPollPeriod) {
+			return fmt.Errorf("the sandbox %s still exists %v after its job completed", name, timeout)
+		}
+	}
+}
+
+func TestEndToEnd(t *testing.T) {
+	h := newHarness(t, false)
+	binary := controllerBinary(t)
+	configPath := writeConfig(t, h.pool)
+	t.Cleanup(h.runCleanup)
+
+	ctx, cancel := context.WithTimeout(t.Context(), testBudget)
+	defer cancel()
+
+	ctl := startController(t, binary, configPath)
+	started, err := ctl.waitForEvent(ctx, 0, poolStartTimeout,
+		func(e Event) bool { return e.Message == "pool started" && e.Attrs["pool"] == h.pool },
+		func(e Event) bool { return e.Message == "pool listener stopped, restarting" })
+	if errors.Is(err, errAborted) {
+		t.Fatalf("the pool did not start, the listener stopped: %s", started.Attrs["error"])
+	}
+	if err != nil {
+		t.Fatalf("the pool did not start: %v", err)
+	}
+	t.Logf("the pool started with scale set %s", started.Attrs["scaleSetID"])
+
+	if !t.Run("one job", func(t *testing.T) {
+		h := h.in(t)
+		offset := ctl.events.len()
+		jobs, err := h.runJobs(ctx, h.pool+"-single")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkRunners(t, ctl, offset, jobs)
+		h.checkRunnersGone(ctx, ctl, offset, jobs)
+		checkRunners(t, ctl, offset, jobs)
+	}) {
+		return
+	}
+
+	if !t.Run("two jobs at once", func(t *testing.T) {
+		h := h.in(t)
+		offset := ctl.events.len()
+		jobs, err := h.runJobs(ctx, h.pool+"-pair-1", h.pool+"-pair-2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkRunners(t, ctl, offset, jobs)
+		h.checkRunnersGone(ctx, ctl, offset, jobs)
+		checkRunners(t, ctl, offset, jobs)
+	}) {
+		return
+	}
+
+	if err := ctl.stop(shutdownTimeout); err != nil {
+		t.Errorf("shutting down the controller: %v", err)
+	}
+}
+
+func TestEndToEndCleanup(t *testing.T) {
+	h := newHarness(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), cleanupTimeout)
+	defer cancel()
+	if err := h.cleanup(ctx); err != nil {
+		t.Errorf("%v", err)
+	}
+}

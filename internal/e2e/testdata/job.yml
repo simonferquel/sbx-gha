@@ -1,0 +1,37 @@
+name: Job
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: The runs-on label, the name of an sbx-gha pool
+        required: true
+        type: string
+      marker:
+        description: A unique string the end-to-end test uses to find this run
+        required: true
+        type: string
+
+run-name: ${{ inputs.marker }}
+
+permissions: {}
+
+jobs:
+  job:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Describe the runner
+        run: |
+          uname -a
+          id
+          echo "runner: $RUNNER_NAME"
+      - name: Run a container
+        run: docker run --rm hello-world
+      - name: Build an image
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe"
+          printf 'FROM busybox\nRUN echo built\n' > "$RUNNER_TEMP/probe/Dockerfile"
+          docker build "$RUNNER_TEMP/probe"
+      - name: Use passwordless sudo
+        run: sudo -n true
