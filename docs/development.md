@@ -83,5 +83,5 @@ The account has other sandboxes, which the tests never touch: a sandbox is delet
 Lint and vet skip tagged files unless given the tag: use `go vet -tags cloud` and `golangci-lint run --build-tags cloud`.
 
 `.github/workflows/cloud-tests.yml` runs them on pull requests that change `internal/provisioner/`, `go.mod`, `go.sum` or the workflow itself, with the
-repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, one run at a time, and finishes with `TestCloudCleanup`. A pull request from
+repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, and finishes with `TestCloudCleanup`. A newer push to a pull request cancels its older run; a cancelled run leaves its sandboxes to their time limit, 10 minutes at most. Runs of different pull requests may overlap. A pull request from
 a fork has no access to the secrets: the workflow then skips the tests and says so in a notice.

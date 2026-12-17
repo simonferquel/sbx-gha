@@ -11,11 +11,12 @@ on:
 permissions:
   contents: read
 
-# One run at a time. The cleanup step deletes only the sandboxes of its own run that carry the label
-# sbx-gha-pool=cloud-test; those of other runs expire by their own time limit.
+# A newer push to a pull request supersedes its older run. Runs of different pull requests may overlap:
+# the cleanup step only deletes the sandboxes of its own run, those carrying the label
+# sbx-gha-pool=cloud-test. A cancelled run leaves its sandboxes to their time limit, 10 minutes at most.
 concurrency:
-  group: cloud-tests
-  cancel-in-progress: false
+  group: cloud-tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   provisioner:
