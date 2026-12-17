@@ -59,6 +59,9 @@ func TestStartBuildsSpecFromPool(t *testing.T) {
 	if spec.OnTimeout != sandbox.OnTimeoutDelete {
 		t.Errorf("on timeout = %q", spec.OnTimeout)
 	}
+	if !spec.WithoutDefaultSecrets {
+		t.Error("the default secrets of the account would be bound into the sandbox")
+	}
 }
 
 func TestStartMapsEverySizePreset(t *testing.T) {

@@ -133,6 +133,8 @@ func specFor(req scaler.StartRequest) (sandboxSpec, error) {
 		Timeout:        req.Pool.JobTimeout,
 		OnTimeout:      sandbox.OnTimeoutDelete,
 		IdempotencyKey: idempotencyKeyFor(req.Name),
+		// The sandbox runs workflow code, which must not be able to read the secrets of the account.
+		WithoutDefaultSecrets: true,
 	}, nil
 }
 

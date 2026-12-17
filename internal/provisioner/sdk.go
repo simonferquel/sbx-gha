@@ -20,6 +20,8 @@ type sandboxSpec struct {
 	Timeout        time.Duration
 	OnTimeout      sandbox.OnTimeout
 	IdempotencyKey string
+	// WithoutDefaultSecrets keeps the secrets the account marks as default out of the sandbox.
+	WithoutDefaultSecrets bool
 }
 
 type processSpec struct {
@@ -69,7 +71,9 @@ func (a sdkAPI) Create(ctx context.Context, spec sandboxSpec) (sandboxHandle, er
 		sandbox.WithSpecTimeout(spec.Timeout),
 		sandbox.WithSpecOnTimeout(spec.OnTimeout),
 		sandbox.WithSpecSize(spec.Size),
-		sandbox.WithoutSpecAutomaticBinding(),
+	}
+	if spec.WithoutDefaultSecrets {
+		options = append(options, sandbox.WithoutSpecAutomaticBinding())
 	}
 	for _, kit := range spec.Kits {
 		options = append(options, sandbox.WithSpecKitArgs(kit.Ref, kit.Args))

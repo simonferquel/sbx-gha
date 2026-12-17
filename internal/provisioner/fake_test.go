@@ -44,7 +44,9 @@ type fakeAPI struct {
 	sandbox   *fakeSandbox
 }
 
-func newFakeAPI() *fakeAPI { return &fakeAPI{sandbox: &fakeSandbox{id: "sb-1", process: &fakeProcess{}}} }
+func newFakeAPI() *fakeAPI {
+	return &fakeAPI{sandbox: &fakeSandbox{id: "sb-1", process: &fakeProcess{}}}
+}
 
 func (a *fakeAPI) Create(_ context.Context, spec sandboxSpec) (sandboxHandle, error) {
 	a.mu.Lock()
@@ -110,12 +112,16 @@ type fakeProcess struct {
 	output    processOutput
 	outputErr error
 	outputs   int
+	onPoll    func()
 }
 
 func (p *fakeProcess) Poll(ctx context.Context) (processState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.polls = append(p.polls, time.Now())
+	if p.onPoll != nil {
+		p.onPoll()
+	}
 	if ctx.Err() != nil {
 		return processState{}, ctx.Err()
 	}
