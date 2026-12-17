@@ -1,0 +1,74 @@
+name: Cloud probe
+
+on:
+  push:
+    branches: [simonferquel-clanker/cloud-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-probe
+  cancel-in-progress: false
+
+env:
+  PROBE_PHASES: "A"
+  PROBE_KITS: "longrun"
+  PROBE_OUT: ${{ github.workspace }}/probe/out
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: probe/go.mod
+          cache: false
+      - name: Build the probe
+        working-directory: probe
+        run: go build -o "$RUNNER_TEMP/probe" .
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: kit-builder
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and push probe kits
+        run: probe/kits/build.sh $PROBE_KITS
+
+      - name: Phase A - basics
+        if: contains(env.PROBE_PHASES, 'A')
+        env: &cloud
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: "$RUNNER_TEMP/probe" basics
+      - name: Phase A - start unattended processes
+        if: contains(env.PROBE_PHASES, 'A')
+        env: *cloud
+        run: "$RUNNER_TEMP/probe" unattended-start
+      - name: Phase A - lifecycle and sizes
+        if: contains(env.PROBE_PHASES, 'A')
+        env: *cloud
+        run: "$RUNNER_TEMP/probe" lifecycle
+      - name: Phase A - listing
+        if: contains(env.PROBE_PHASES, 'A')
+        env: *cloud
+        run: "$RUNNER_TEMP/probe" listing
+      - name: Phase A - unattended check
+        if: contains(env.PROBE_PHASES, 'A')
+        env: *cloud
+        run: "$RUNNER_TEMP/probe" unattended-check
+
+      - name: Cleanup probe sandboxes
+        if: always()
+        env: *cloud
+        run: "$RUNNER_TEMP/probe" cleanup
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: probe-results
+          path: probe/out/
+          if-no-files-found: warn

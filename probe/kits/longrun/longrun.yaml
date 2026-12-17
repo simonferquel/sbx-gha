@@ -1,0 +1,11 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: mixin
+displayName: probe long-running
+description: Declaration-only mixin that asks for the long-running capability.
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+
+capabilities:
+  - type: com.docker.sandbox/long-running@1
