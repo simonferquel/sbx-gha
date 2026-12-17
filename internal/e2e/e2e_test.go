@@ -24,14 +24,16 @@ import (
 // These tests run the controller binary against the private repository e2eRepository and the Docker cloud
 // sandbox service. The only things they create, and the only things they delete, are the resources of one pool
 // named after the run: its scale set, its runners, its sandboxes and the workflow runs dispatched for it.
+// testBudget, shutdownTimeout and cleanupTimeout add up to less than the 14 minutes of go test -timeout in the workflow:
+// when go test times out it panics and runs no t.Cleanup.
 const (
 	runnerKit          = "docker.io/simonferquel/sbx-gha:runner-latest"
-	testBudget         = 13 * time.Minute
+	testBudget         = 10 * time.Minute
 	poolStartTimeout   = 90 * time.Second
 	jobTimeLimit       = 8 * time.Minute
 	settleTime         = 60 * time.Second
 	shutdownTimeout    = 60 * time.Second
-	cleanupTimeout     = 150 * time.Second
+	cleanupTimeout     = 120 * time.Second
 	runLookupTimeout   = 90 * time.Second
 	runPollInterval    = 10 * time.Second
 	sandboxPollPeriod  = 3 * time.Second
@@ -380,13 +382,13 @@ func (h *harness) waitSandboxGone(ctx context.Context, name string, timeout time
 	defer cancel()
 	for {
 		exists, err := h.sandboxes.exists(waitCtx, name)
-		if err != nil && waitCtx.Err() == nil {
-			return fmt.Errorf("looking up sandbox %s: %w", name, err)
-		}
 		if err == nil && !exists {
 			return nil
 		}
 		if !pause(waitCtx, sandboxPollPeriod) {
+			if err != nil {
+				return fmt.Errorf("looking up sandbox %s did not succeed within %v of its job completing: %w", name, timeout, err)
+			}
 			return fmt.Errorf("the sandbox %s still exists %v after its job completed", name, timeout)
 		}
 	}

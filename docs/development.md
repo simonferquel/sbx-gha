@@ -113,13 +113,18 @@ and a `jobTimeout` of 10 minutes:
    sandbox checks.
 5. Sends SIGTERM and requires exit code 0 within 60 seconds.
 
-`job.yml` lives on the `main` branch of the end-to-end repository, which is private; `internal/e2e/testdata/job.yml`
-is a copy for reviewers, and the two must stay identical.
+The workflow that actually runs is `job.yml` on the `main` branch of the end-to-end repository, which is private.
+`internal/e2e/testdata/job.yml` is a copy for reviewers; nothing enforces that the two are identical, so update both
+together.
+
+The second scenario and the SIGTERM check run only when the first scenario passed. When a job fails, the last 60 lines of its
+log, read from the private end-to-end repository, are printed in the test log, which is public in CI.
 
 ### Guard rails
 
 - At most 2 runners and sandboxes of a run alive at once, all of size `small`, each with the 10 minute sandbox time limit.
-  The test has a budget of 13 minutes, and the workflow step 15.
+  The test has a budget of 10 minutes, followed by at most 1 minute of shutdown and 2 of cleanup, inside the `go test` timeout of 14 minutes
+  (a timeout panic runs no cleanup); the workflow step is limited to 15.
 - The only GitHub repository the test registers runners on, or creates a scale set on, is the end-to-end repository.
 - The Docker account has many other sandboxes. The test deletes a sandbox only when its display name is the pool name
   of the run followed by a dash and 8 hexadecimal characters and, after a refresh, its label `sbx-gha-pool` is the

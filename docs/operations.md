@@ -32,8 +32,8 @@ installation ID come from the configuration, and the private key is read from th
 ### GitHub permissions
 
 The permissions below come from GitHub's documentation of how Actions Runner Controller authenticates
-to the scale set API, which uses the same API. Only the last entry below, the fine-grained personal access
-token on a repository, has been checked against this controller.
+to the scale set API, which uses the same API. Only one case has been checked against this controller: the
+fine-grained personal access token on a repository, with the permissions given in the observation below.
 
 - GitHub App on a repository: repository permission Administration (read and write) and Metadata (read),
   plus the organization permission Self-hosted runners (read and write).
@@ -46,11 +46,12 @@ token on a repository, has been checked against this controller.
 
 Observed on 2026-12-17, on one account: a fine-grained personal access token limited to one private
 repository, with the repository permissions Administration (read and write) and Actions (read and write),
-was enough for the controller to look up and create the scale set, open the message session, and create
-and remove just-in-time runners, and for the [end-to-end test](development.md#end-to-end-test) to delete
-the scale set. The test itself also uses the Actions permission to dispatch workflows and cancel runs, so
-this does not show whether the controller needs it. Organization and enterprise scopes, and GitHub Apps,
-have not been exercised.
+was enough for the controller to create the scale set and to register just-in-time runners, and for the
+[end-to-end test](development.md#end-to-end-test) to delete the scale set with the same token. The runs never
+showed the controller removing a runner registration: every runner took a job, and GitHub removes those itself.
+The token held both permissions together, and the test itself uses the Actions permission to dispatch
+workflows and cancel runs, so this shows neither that Administration alone is enough nor whether the
+controller needs Actions. Organization and enterprise scopes, and GitHub Apps, have not been exercised.
 
 ### Docker credentials
 

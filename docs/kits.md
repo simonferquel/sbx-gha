@@ -122,8 +122,9 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
   GitHub Actions service hosts were reachable.
 - Real jobs ran on the kit, observed on 2026-12-17 on one Docker cloud account by the
   [end-to-end test](development.md#end-to-end-test): a runner started by the controller registered with the
-  scale set, took a job and reported its result, and the sandbox was deleted afterwards. In the job the
-  user was `agent` in the groups `sudo` and `docker`, `docker run --rm hello-world` pulled and ran the image,
+  scale set, took a job and reported its result, and the sandbox was deleted afterwards. The details below were
+  read in the logs of the job in the private test repository (the public CI log shows them only when a job fails):
+  in the job the user was `agent` in the groups `sudo` and `docker`, `docker run --rm hello-world` pulled and ran the image,
   `docker build` of a two-line Dockerfile (`FROM busybox`, `RUN echo built`) succeeded, and `sudo -n true`
   succeeded. Two jobs dispatched at the same time ran on two runners in two sandboxes.
 - Docker works in the runner kit without any extra kit. A kit that declares `dockerd@1` as required is
