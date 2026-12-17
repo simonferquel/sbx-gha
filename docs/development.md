@@ -2,9 +2,9 @@
 
 ## Toolchain
 
-- Go 1.27 (the version in `go.mod`). With `GOTOOLCHAIN=auto`, the `go` command downloads it when your installed Go is older.
+- Go 1.27.3 (the version in `go.mod`). With `GOTOOLCHAIN=auto`, the `go` command downloads it when your installed Go is older.
 - `make`.
-- golangci-lint v2.16.0, built with Go 1.27 or later, because a linter built with an older Go refuses to analyse a `go 1.27` module:
+- golangci-lint v2.16.0, built with Go 1.27.3 or later, because a linter built with an older Go refuses to analyse a `go 1.27.3` module:
 
   ```sh
   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
@@ -24,6 +24,7 @@ Run it after changing a configuration field or its comment, and commit the resul
 |------|----------|
 | `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
 | `internal/config/` | Configuration types, loading and validation |
+| `internal/scaler/` | The scaling logic of one pool on top of `github.com/actions/scaleset`, against interfaces for the sandbox side |
 | `internal/configdoc/` | The generator of `docs/configuration.md`, run by `make docs`, with its drift test |
 | `examples/` | Example configuration, loaded by a test |
 | `internal/docscheck/` | The documentation check run by `go test`: relative links resolve and `docs/` matches the map in `AGENTS.md` |

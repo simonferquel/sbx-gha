@@ -14,17 +14,32 @@ assigned to each pool and creates or deletes sandboxes to match. It keeps no dat
 ## How a job gets a runner
 
 1. A workflow says `runs-on: <pool name>`. GitHub assigns the job to the pool's scale set.
-2. The controller's listener for that pool receives updated statistics. The target runner
-   count is `min(maxRunners, minRunners + assigned jobs)`.
-3. For each missing runner, the controller:
-   - asks GitHub for a just-in-time (JIT) runner config, a single-use registration;
+2. The controller's listener for that pool receives updated statistics and the announced
+   jobs. It acquires every announced job, then computes the target runner count:
+   `min(maxRunners, minRunners + assigned jobs)`. The assigned jobs include the running ones.
+3. For each missing runner, the controller starts a goroutine, so the listener is never
+   blocked by a slow sandbox creation. A limit shared by all pools
+   (`controller.maxConcurrentCreates`) bounds the starts in flight. The goroutine:
+   - asks GitHub for a just-in-time (JIT) runner config, a single-use registration,
+     for a runner named `<pool>-<8 random hex digits>`;
    - creates a sandbox from the pool's kits, with labels, a display name
      `<pool>-<random>`, and a server-side timeout set to delete the sandbox, as a leak guard;
    - starts the runner process in the sandbox, passing the JIT config in the process
      environment only.
 4. The runner takes one job and exits. The controller sees the process exit and deletes the
-   sandbox. If the runner died before taking a job, the controller also removes its
-   registration from GitHub.
+   sandbox, and starts a replacement if the target still calls for one. If the runner died
+   before taking a job, the controller also removes its registration from GitHub.
+5. When a start fails, the controller removes the registration GitHub returned, forgets the
+   runner and waits before starting any other runner of that pool: 1 second, doubling after
+   each consecutive failure up to 1 minute. A successful start resets the wait.
+6. When jobs are cancelled and there are more runners than the target, the controller
+   removes idle runners only, never those still starting or running a job. It removes the
+   registration from GitHub first and deletes the sandbox only once GitHub accepts. If GitHub
+   answers that the runner has a job, the runner is kept and treated as busy.
+
+At start, the controller finds or creates the pool's scale set in the default runner group,
+named after the pool, and updates its labels (the pool name followed by the pool's `labels`)
+when they differ. It never deletes a scale set.
 
 The JIT config is deliberately never passed through kits, sandbox environment or kit
 arguments, because all of those are readable on the sandbox.
@@ -33,8 +48,8 @@ arguments, because all of those are readable on the sandbox.
 
 There is no database. State is rebuilt from two sources: GitHub (the scale set and its
 runners) and the list of sandboxes carrying the controller's naming prefix. On start, the
-controller adopts healthy sandboxes and deletes orphans. On shutdown it leaves the scale set
-in place.
+controller adopts healthy sandboxes and deletes orphans. On shutdown it stops starting runners
+and leaves the sandboxes, the runners and the scale set in place.
 
 ## Kits
 
@@ -53,7 +68,8 @@ customization mechanism.
 
 ## Scaling and reliability
 
-- One goroutine per pool; sandbox creation is bounded by a worker limit.
+- One listener per pool, and one goroutine per runner start or watch. Sandbox creation is
+  bounded by a limit shared by all pools.
 - Scaling relies on the job counts reported by GitHub's scale set protocol, so no webhooks
   can be missed.
 - Leak guards: the server-side sandbox timeout, plus reconciliation at start and periodically.
@@ -77,7 +93,7 @@ customization mechanism.
 | Command line skeleton (`sbx-gha version`) | done |
 | Configuration loading and validation (`sbx-gha config validate`) | done |
 | Sandbox provisioner | not started |
-| Scaler (scale set listener and scaling loop) | not started |
+| Scaler (scale set listener and scaling loop) | scaling logic done; not wired to a command yet |
 | Reconciliation and failure handling | not started |
 | Base runner kit | not started |
 | Observability (logs, metrics, health endpoint) | not started |
