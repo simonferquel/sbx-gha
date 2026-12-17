@@ -1,0 +1,42 @@
+# Development
+
+## Toolchain
+
+- Go 1.27 (the version in `go.mod`). With `GOTOOLCHAIN=auto`, the `go` command downloads it when your installed Go is older.
+- `make`.
+- golangci-lint v2.16.0, built with Go 1.27 or later, because a linter built with an older Go refuses to analyse a `go 1.27` module:
+
+  ```sh
+  go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+  ```
+
+## Make targets
+
+The targets and what each one checks are listed in [AGENTS.md](../AGENTS.md#verifying-a-change).
+`make verify` runs all of them and is the command to run before pushing.
+
+## Repository layout
+
+| Path | Contents |
+|------|----------|
+| `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
+| `internal/docscheck/` | The documentation check run by `go test`: relative links resolve and `docs/` matches the map in `AGENTS.md` |
+| `docs/` | Documentation, indexed by the map in `AGENTS.md` |
+| `.github/workflows/ci.yml` | The CI workflow |
+| `.golangci.yml` | Linter configuration |
+
+The documentation check run by `make test` understands inline Markdown links only (link text in square brackets followed by the target in parentheses), not reference-style links.
+
+## Version information
+
+`make build` writes `bin/sbx-gha` and injects `main.version` and `main.commit` with
+`-ldflags` from `git describe` and `git rev-parse`. Override them with `make build VERSION=... COMMIT=...`.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pull requests and on pushes to `main`. It has read-only
+repository permissions, uses no secrets, and pins third-party actions by commit SHA.
+It runs `make build`, `make vet` and `make test`, then golangci-lint through its
+official action, at the same version as the one named above. Running `make verify` locally reproduces it.
+
+When you bump an action or the linter version, update the pinned SHA and the version comment together.
