@@ -19,7 +19,7 @@ lint:
 
 verify: build vet test lint
 
-KITS         := runner dockerd
+KITS         := runner
 KIT_BUILDER  ?= kit-builder
 KIT_PLATFORM ?=
 KIT_TCK      ?= kit-tck

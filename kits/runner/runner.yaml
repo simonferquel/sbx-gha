@@ -31,8 +31,6 @@ args:
     buildArg: RUNNER_SHA256_ARM64
 
 version: ${{ kit.args.runnerVersion }}
-provides:
-  - sbx-gha-runner@${{ kit.args.runnerVersion }}
 
 providesFrom:
   bash: /usr/bin/bash
@@ -45,6 +43,10 @@ providesFrom:
 
 capabilities:
   - type: com.docker.sandbox/sbx@1
+
+  - type: com.docker.sandbox/dockerd@1
+    optional: true
+    description: Builds and runs containers with the in-sandbox engine.
 
   - type: com.docker.sandbox/long-running@1
     description: The runner is started by the controller with no interactive session attached.

@@ -25,7 +25,7 @@ expect_equal() {
 
 runner_dir=/home/agent/actions-runner
 kit_descriptor=/usr/share/sandbox/kit/runner/kit.yaml
-declared_version=$(sed -n "s/.*sbx-gha-runner@\([0-9.]*\).*/\1/p" "$kit_descriptor" | head -n 1) || true
+declared_version=$(sed -n "s/^version: *\"\{0,1\}\([0-9.]*\).*/\1/p" "$kit_descriptor" | head -n 1) || true
 
 check "user is agent"            expect_equal "$(id -un)" agent
 check "uid is 1000"              expect_equal "$(id -u)" 1000

@@ -28,7 +28,7 @@ part of `make verify`; see [kits.md](kits.md#building-and-validating-locally).
 |------|----------|
 | `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
 | `internal/docscheck/` | The documentation check run by `go test`: relative links resolve and `docs/` matches the map in `AGENTS.md` |
-| `kits/` | The sandbox kits: `runner/` (workload), `dockerd/` (mixin) and the runner smoke test |
+| `kits/` | The base runner kit (`runner/`) and its smoke test |
 | `docs/` | Documentation, indexed by the map in `AGENTS.md` |
 | `.github/workflows/ci.yml` | The CI workflow |
 | `.github/workflows/kits.yml` | Builds, validates and publishes the kits |
@@ -51,7 +51,7 @@ official action, at the same version as the one named above. Running `make verif
 When you bump an action or the linter version, update the pinned SHA and the version comment together.
 
 `.github/workflows/kits.yml` is separate from `ci.yml`. On pull requests touching `kits/` it builds
-both kits natively on amd64 and arm64 runners, validates them with `kit-tck` and smoke-tests the
-runner image. A separate job builds and validates both kits for both platforms, without pushing, as
-publishing does. These jobs have read-only permissions and no secrets. On `main` it also publishes the kits; that
+the kit natively on amd64 and arm64 runners, validates it with `kit-tck` and smoke-tests the
+runner image. A separate job builds and validates the kit for both platforms, without pushing, as
+publishing does. These jobs have read-only permissions and no secrets. On `main` it also publishes the kit; that
 job alone uses the Docker Hub secrets. See [kits.md](kits.md#publishing).

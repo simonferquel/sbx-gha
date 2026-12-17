@@ -43,9 +43,9 @@ jobs:
         with:
           version: ${{ env.KIT_TCK_VERSION }}
           sha256: ${{ matrix.tck_sha256 }}
-      - name: Build both kits
+      - name: Build the kit
         run: make kits KIT_PLATFORM=linux/${{ matrix.arch }}
-      - name: Validate both kits with kit-tck
+      - name: Validate the kit with kit-tck
         run: make kits-validate
       - name: Smoke-test the runner image
         run: make kits-smoke
@@ -64,9 +64,9 @@ jobs:
         with:
           version: ${{ env.KIT_TCK_VERSION }}
           sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
-      - name: Build both kits for both platforms, as publishing does
+      - name: Build the kit for both platforms, as publishing does
         run: make kits KIT_PLATFORM=linux/amd64,linux/arm64
-      - name: Validate the multi-platform kits with kit-tck
+      - name: Validate the multi-platform kit with kit-tck
         run: make kits-validate
 
   publish:
@@ -86,7 +86,7 @@ jobs:
           missing=0
           for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
             if [ -z "${!name}" ]; then
-              echo "::error::Repository secret $name is not set; cannot publish the kits."
+              echo "::error::Repository secret $name is not set; cannot publish the kit."
               missing=1
             fi
           done
@@ -104,25 +104,17 @@ jobs:
         with:
           version: ${{ env.KIT_TCK_VERSION }}
           sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
-      - name: Push each kit under an immutable tag, validate it, then move the floating tags
+      - name: Push the runner kit under an immutable tag, validate it, then move the floating tags
         run: |
           set -euo pipefail
-          for kit in runner dockerd; do
-            descriptor="kits/$kit/$kit.yaml"
-            if [ "$kit" = runner ]; then
-              version=$(yq '.args.runnerVersion.default' "$descriptor")
-            else
-              version=$(yq '.version' "$descriptor")
-            fi
-            immutable_tag="$kit-$version-${GITHUB_SHA::7}"
-            docker buildx build --builder kit-builder "kits/$kit" -f "$descriptor" \
-              --platform linux/amd64,linux/arm64 --provenance=mode=min --push \
-              --metadata-file "$RUNNER_TEMP/$kit-metadata.json" \
-              -t "$KIT_REPOSITORY:$immutable_tag"
-            digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/$kit-metadata.json")
-            kit-tck validate "$KIT_REPOSITORY@$digest"
-            docker buildx imagetools create \
-              -t "$KIT_REPOSITORY:$kit-$version" -t "$KIT_REPOSITORY:$kit-latest" \
-              "$KIT_REPOSITORY@$digest"
-            kit-tck validate "$KIT_REPOSITORY:$kit-latest"
-          done
+          version=$(yq '.args.runnerVersion.default' kits/runner/runner.yaml)
+          docker buildx build --builder kit-builder kits/runner -f kits/runner/runner.yaml \
+            --platform linux/amd64,linux/arm64 --provenance=mode=min --push \
+            --metadata-file "$RUNNER_TEMP/runner-metadata.json" \
+            -t "$KIT_REPOSITORY:runner-$version-${GITHUB_SHA::7}"
+          digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/runner-metadata.json")
+          kit-tck validate "$KIT_REPOSITORY@$digest"
+          docker buildx imagetools create \
+            -t "$KIT_REPOSITORY:runner-$version" -t "$KIT_REPOSITORY:runner-latest" \
+            "$KIT_REPOSITORY@$digest"
+          kit-tck validate "$KIT_REPOSITORY:runner-latest"
