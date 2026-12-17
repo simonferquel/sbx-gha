@@ -79,5 +79,5 @@ customization mechanism.
 | Sandbox provisioner | not started |
 | Scaler (scale set listener and scaling loop) | not started |
 | Reconciliation and failure handling | not started |
-| Base runner kit | not started |
+| Base runner kit and `dockerd` mixin ([kits](kits.md)) | built, validated and smoke-tested in CI; not yet run on cloud sandboxes |
 | Observability (logs, metrics, health endpoint) | not started |

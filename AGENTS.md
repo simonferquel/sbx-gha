@@ -14,6 +14,7 @@ planned and what is implemented.
 | Page | What it covers |
 |------|----------------|
 | [docs/architecture.md](docs/architecture.md) | Target architecture: pools, how a job gets a runner, state, kits, known limits, implementation status |
+| [docs/kits.md](docs/kits.md) | The base runner kit and `dockerd` mixin: contents, contract with the controller, customizing a pool, building and publishing |
 | [docs/development.md](docs/development.md) | Toolchain, make targets, repository layout, how CI runs |
 
 Read the page that matches your task before changing code.
