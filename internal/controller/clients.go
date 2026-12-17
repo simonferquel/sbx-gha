@@ -40,10 +40,13 @@ func Connect(cfg *config.Config, creds Credentials, build BuildInfo, logger *slo
 	if err != nil || owner == "" {
 		owner = "sbx-gha"
 	}
+	sandboxProvisioner := provisioner.New(sandboxes, provisioner.Options{Logger: logger})
 	return Dependencies{
-		ScaleSets:   github,
-		Runners:     github,
-		Provisioner: provisioner.New(sandboxes, provisioner.Options{Logger: logger}),
+		ScaleSets:     github,
+		Runners:       github,
+		RunnersByName: github,
+		Provisioner:   sandboxProvisioner,
+		Finder:        sandboxProvisioner,
 		OpenSession: func(ctx context.Context, scaleSetID int) (Session, error) {
 			return github.MessageSessionClient(ctx, scaleSetID, owner)
 		},
@@ -77,3 +80,8 @@ func newGitHubClient(cfg *config.Config, creds Credentials, build BuildInfo) (*s
 		SystemInfo:          info,
 	})
 }
+
+var (
+	_ RunnerFinder = (*provisioner.Provisioner)(nil)
+	_ RunnerLookup = (*scaleset.Client)(nil)
+)

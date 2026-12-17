@@ -151,6 +151,8 @@ type harness struct {
 	removedRunners []int64
 	startsInFlight int
 	maxInFlight    int
+
+	sandboxes sandboxFakes
 }
 
 func newHarness(maxConcurrentCreates int, pools ...config.Pool) *harness {
@@ -218,7 +220,7 @@ func (h *harness) RemoveRunner(_ context.Context, runnerID int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.removedRunners = append(h.removedRunners, runnerID)
-	return nil
+	return h.sandboxes.removalError(runnerID)
 }
 
 func (h *harness) Start(ctx context.Context, _ scaler.StartRequest) (scaler.Instance, error) {
@@ -277,14 +279,16 @@ func (h *harness) start() (stop func()) {
 	go func() {
 		defer close(done)
 		Run(ctx, h.cfg, Dependencies{
-			ScaleSets:    h,
-			Runners:      h,
-			Provisioner:  provisionerFunc(h.Start),
-			OpenSession:  h.openSession,
-			Listen:       h.listenOn,
-			Logger:       logger,
-			HTTPListener: h.httpServer,
-			Metrics:      h.metrics,
+			ScaleSets:     h,
+			Runners:       h,
+			RunnersByName: h,
+			Finder:        h,
+			Provisioner:   provisionerFunc(h.Start),
+			OpenSession:   h.openSession,
+			Listen:        h.listenOn,
+			Logger:        logger,
+			HTTPListener:  h.httpServer,
+			Metrics:       h.metrics,
 		})
 	}()
 	return func() {

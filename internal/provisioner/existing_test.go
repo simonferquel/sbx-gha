@@ -17,7 +17,6 @@ type fakeListedSandbox struct {
 	*fakeSandbox
 	name      string
 	createdAt time.Time
-	labels    map[string]string
 	refreshed bool
 	refreshOK error
 	// process is nil when the sandbox has no process with the runner tag.

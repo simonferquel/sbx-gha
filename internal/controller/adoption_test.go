@@ -1,0 +1,379 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/actions/scaleset"
+	"github.com/actions/scaleset/listener"
+
+	"github.com/simonferquel/sbx-gha/internal/config"
+	"github.com/simonferquel/sbx-gha/internal/scaler"
+)
+
+type fakeSandbox struct {
+	runner    scaler.ExistingRunner
+	instance  *fakeInstance
+	forPool   string
+	createdAt time.Time
+}
+
+// sandboxFakes holds the sandboxes the fake listing returns and the registrations the fake GitHub knows.
+type sandboxFakes struct {
+	mu             sync.Mutex
+	sandboxes      []*fakeSandbox
+	registrations  map[string]int
+	listFailures   int
+	listCalls      int
+	removalErrors  map[int]error
+	lookupFailures int
+}
+
+func (f *sandboxFakes) failRemoval(runnerID int, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removalErrors = map[int]error{runnerID: err}
+}
+
+func (f *sandboxFakes) removalError(runnerID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.removalErrors[int(runnerID)]
+}
+
+// addSandbox registers a sandbox of a pool, created age ago, whose runner process runs or not.
+func (h *harness) addSandbox(pool, name string, age time.Duration, processRunning bool) *fakeSandbox {
+	h.sandboxes.mu.Lock()
+	defer h.sandboxes.mu.Unlock()
+	instance := &fakeInstance{h: h}
+	sb := &fakeSandbox{
+		forPool:   pool,
+		createdAt: time.Now().Add(-age),
+		instance:  instance,
+		runner:    scaler.ExistingRunner{Name: name, EnvironmentID: "sb-" + name, ProcessRunning: processRunning, Instance: instance},
+	}
+	h.sandboxes.sandboxes = append(h.sandboxes.sandboxes, sb)
+	return sb
+}
+
+func (h *harness) register(name string, id int) {
+	h.sandboxes.mu.Lock()
+	defer h.sandboxes.mu.Unlock()
+	if h.sandboxes.registrations == nil {
+		h.sandboxes.registrations = map[string]int{}
+	}
+	h.sandboxes.registrations[name] = id
+}
+
+func (h *harness) Existing(_ context.Context, pool config.Pool) ([]scaler.ExistingRunner, error) {
+	h.sandboxes.mu.Lock()
+	defer h.sandboxes.mu.Unlock()
+	h.sandboxes.listCalls++
+	if h.sandboxes.listCalls <= h.sandboxes.listFailures {
+		return nil, errors.New("the sandbox service is unavailable")
+	}
+	var found []scaler.ExistingRunner
+	for _, sb := range h.sandboxes.sandboxes {
+		sb.instance.mu.Lock()
+		deleted := sb.instance.deleted
+		sb.instance.mu.Unlock()
+		if sb.forPool != pool.Name || deleted {
+			continue
+		}
+		runner := sb.runner
+		runner.CreatedAt = sb.createdAt
+		found = append(found, runner)
+	}
+	return found, nil
+}
+
+func (h *harness) GetRunnerByName(_ context.Context, name string) (*scaleset.RunnerReference, error) {
+	h.sandboxes.mu.Lock()
+	defer h.sandboxes.mu.Unlock()
+	if h.sandboxes.lookupFailures > 0 {
+		h.sandboxes.lookupFailures--
+		return nil, errors.New("GitHub is unavailable")
+	}
+	if id, ok := h.sandboxes.registrations[name]; ok {
+		return &scaleset.RunnerReference{ID: id, Name: name}, nil
+	}
+	return nil, nil
+}
+
+func (sb *fakeSandbox) isDeleted() bool {
+	sb.instance.mu.Lock()
+	defer sb.instance.mu.Unlock()
+	return sb.instance.deleted
+}
+
+func (h *harness) removedIDs() []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.removedRunners)
+}
+
+func (h *harness) existingListCalls() int {
+	h.sandboxes.mu.Lock()
+	defer h.sandboxes.mu.Unlock()
+	return h.sandboxes.listCalls
+}
+
+func TestRunAdoptsExistingRunnersBeforeTheFirstListen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.addSandbox("linux", "linux-0000aaaa", time.Hour, true)
+		h.register("linux-0000aaaa", 41)
+		knownAtListen := false
+		h.listen = func(_ string, _ int, ctx context.Context, sc listener.Scaler) error {
+			knownAtListen = sc.(*scaler.Pool).Knows("linux-0000aaaa")
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		stop := h.start()
+		defer stop()
+
+		synctest.Wait()
+
+		if !knownAtListen {
+			t.Fatal("the existing runner was not adopted before the listener started")
+		}
+	})
+}
+
+func TestRunDeletesExistingRunnersThatAreDeadOrUnregistered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		healthy := h.addSandbox("linux", "linux-0000aaaa", time.Hour, true)
+		h.register("linux-0000aaaa", 41)
+		dead := h.addSandbox("linux", "linux-0000bbbb", time.Hour, false)
+		h.register("linux-0000bbbb", 42)
+		unregistered := h.addSandbox("linux", "linux-0000cccc", time.Hour, true)
+		var adopted []string
+		h.listen = func(_ string, _ int, ctx context.Context, sc listener.Scaler) error {
+			for _, name := range []string{"linux-0000aaaa", "linux-0000bbbb", "linux-0000cccc"} {
+				if sc.(*scaler.Pool).Knows(name) {
+					adopted = append(adopted, name)
+				}
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		stop := h.start()
+		defer stop()
+
+		synctest.Wait()
+
+		if !slices.Equal(adopted, []string{"linux-0000aaaa"}) {
+			t.Errorf("adopted %v, want only the healthy runner", adopted)
+		}
+		if healthy.isDeleted() {
+			t.Error("the healthy runner was deleted")
+		}
+		if !dead.isDeleted() || !unregistered.isDeleted() {
+			t.Errorf("deleted: dead=%v unregistered=%v, want both", dead.isDeleted(), unregistered.isDeleted())
+		}
+		if got := h.removedIDs(); !slices.Equal(got, []int64{42}) {
+			t.Errorf("removed registrations %v, want only the one of the dead runner", got)
+		}
+	})
+}
+
+func TestRunDoesNotListenBeforeAdoptionSucceeds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.sandboxes.listFailures = 2
+		listenedAfterListings := 0
+		h.listen = func(_ string, _ int, ctx context.Context, _ listener.Scaler) error {
+			listenedAfterListings = h.existingListCalls()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		begin := time.Now()
+		stop := h.start()
+		defer stop()
+
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+
+		if listenedAfterListings != 3 {
+			t.Fatalf("the listener started after %d listings, want it after the third, the first to succeed", listenedAfterListings)
+		}
+		if got := h.callTimes("linux"); len(got) != 1 || got[0].Sub(begin) != 3*time.Second {
+			t.Fatalf("listen calls at %v after the start, want one after the backoffs of 1s and 2s", got)
+		}
+	})
+}
+
+func countLines(logs, substring string) int {
+	return strings.Count(logs, substring)
+}
+
+func TestOrphanCleanupDeletesOnlyOldUnknownSandboxes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0), testPool("mac", 0))
+		known := h.addSandbox("linux", "linux-0000cccc", 3*time.Hour, true)
+		h.register("linux-0000cccc", 53)
+		otherPool := h.addSandbox("mac", "mac-0000dddd", 3*time.Hour, true)
+		h.register("mac-0000dddd", 54)
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+		old := h.addSandbox("linux", "linux-0000aaaa", 16*time.Minute, true)
+		h.register("linux-0000aaaa", 51)
+		young := h.addSandbox("linux", "linux-0000bbbb", 5*time.Minute, true)
+		h.register("linux-0000bbbb", 52)
+
+		time.Sleep(orphanCleanupInterval + time.Second)
+		synctest.Wait()
+
+		if !old.isDeleted() {
+			t.Error("the 16-minute-old unknown sandbox was not deleted")
+		}
+		if young.isDeleted() {
+			t.Error("a sandbox younger than the start timeout and its margin was deleted")
+		}
+		if known.isDeleted() || otherPool.isDeleted() {
+			t.Errorf("a sandbox the pool knows or one of another pool was deleted: known=%v other=%v", known.isDeleted(), otherPool.isDeleted())
+		}
+		if got := h.removedIDs(); !slices.Equal(got, []int64{51}) {
+			t.Errorf("removed registrations %v, want only the orphan's", got)
+		}
+		if got := countLines(h.logs.String(), "deleted orphan sandbox"); got != 1 {
+			t.Errorf("%d orphan log lines, want 1:\n%s", got, h.logs.String())
+		}
+	})
+}
+
+func TestOrphanCleanupLogsNothingWithoutOrphans(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.addSandbox("linux", "linux-0000cccc", 3*time.Hour, true)
+		h.register("linux-0000cccc", 53)
+		stop := h.start()
+		defer stop()
+
+		time.Sleep(3 * orphanCleanupInterval)
+		synctest.Wait()
+
+		if calls := h.existingListCalls(); calls < 3 {
+			t.Fatalf("the sandboxes were listed %d times, want a periodic listing", calls)
+		}
+		if strings.Contains(h.logs.String(), "orphan") {
+			t.Fatalf("logs mention orphans although there is none:\n%s", h.logs.String())
+		}
+	})
+}
+
+func TestOrphanCleanupKeepsRunningWhileTheListenerRestarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.listen = func(string, int, context.Context, listener.Scaler) error { return errors.New("listener failed") }
+		stop := h.start()
+		defer stop()
+		time.Sleep(6 * time.Minute)
+		orphan := h.addSandbox("linux", "linux-0000aaaa", 20*time.Minute, true)
+
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+
+		if !orphan.isDeleted() {
+			t.Fatal("the orphan was not deleted while the listener keeps restarting")
+		}
+		if calls := len(h.callTimes("linux")); calls < 3 {
+			t.Fatalf("listener started %d times, the test did not exercise restarts", calls)
+		}
+	})
+}
+
+func TestOrphanCleanupKeepsTheSandboxOfARunnerThatHasAJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+		busy := h.addSandbox("linux", "linux-0000aaaa", 20*time.Minute, true)
+		h.register("linux-0000aaaa", 51)
+		h.sandboxes.failRemoval(51, scaleset.JobStillRunningError)
+
+		time.Sleep(orphanCleanupInterval + time.Second)
+		synctest.Wait()
+
+		if busy.isDeleted() {
+			t.Fatal("the sandbox of a runner that GitHub says has a job was deleted")
+		}
+		if !strings.Contains(h.logs.String(), "runner has a job, keeping its sandbox") {
+			t.Fatalf("the refusal of GitHub is not logged:\n%s", h.logs.String())
+		}
+	})
+}
+
+func TestOrphanCleanupKeepsTheSandboxWhenTheRegistrationCannotBeRemoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+		orphan := h.addSandbox("linux", "linux-0000aaaa", 20*time.Minute, true)
+		h.register("linux-0000aaaa", 51)
+		h.sandboxes.failRemoval(51, errors.New("GitHub is unavailable"))
+
+		time.Sleep(orphanCleanupInterval + time.Second)
+		synctest.Wait()
+
+		if orphan.isDeleted() {
+			t.Fatal("the sandbox was deleted although its registration, which could not be found afterwards, was not removed")
+		}
+	})
+}
+
+func TestRunRetriesAdoptionWhenARegistrationLookupFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.addSandbox("linux", "linux-0000aaaa", time.Hour, true)
+		h.register("linux-0000aaaa", 41)
+		h.sandboxes.lookupFailures = 1
+		listenedAfterListings := 0
+		h.listen = func(_ string, _ int, ctx context.Context, sc listener.Scaler) error {
+			listenedAfterListings = h.existingListCalls()
+			if !sc.(*scaler.Pool).Knows("linux-0000aaaa") {
+				t.Error("the runner is not adopted when the listener starts")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		stop := h.start()
+		defer stop()
+
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+
+		if listenedAfterListings != 2 {
+			t.Fatalf("the listener started after %d listings, want the retry to come first", listenedAfterListings)
+		}
+	})
+}
+
+func TestRunAdoptsOnlyOnceWhenTheListenerRestarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.listen = func(string, int, context.Context, listener.Scaler) error { return errors.New("listener failed") }
+		stop := h.start()
+		defer stop()
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		if restarts := len(h.callTimes("linux")); restarts < 4 {
+			t.Fatalf("listener started %d times, the test did not exercise restarts", restarts)
+		}
+		if calls := h.existingListCalls(); calls > 2 {
+			t.Fatalf("the sandboxes were listed %d times in a minute, want the adoption once plus at most one orphan pass", calls)
+		}
+	})
+}
