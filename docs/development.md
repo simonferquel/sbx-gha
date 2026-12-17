@@ -32,6 +32,7 @@ part of `make verify`; see [kits.md](kits.md#building-and-validating-locally).
 | `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
 | `internal/config/` | Configuration types, loading and validation |
 | `internal/provisioner/` | The scaler's `Provisioner` and `Instance` on Docker cloud sandboxes, through the sandbox SDK |
+| `internal/controller/` | The composition behind `sbx-gha run`: credentials, one supervised listener per pool, backoff, shutdown, secret redaction in logs |
 | `internal/scaler/` | The scaling logic of one pool on top of `github.com/actions/scaleset`, against interfaces for the sandbox side |
 | `internal/configdoc/` | The generator of `docs/configuration.md`, run by `make docs`, with its drift test |
 | `examples/` | Example configuration, loaded by a test |

@@ -16,6 +16,9 @@ const (
 	DefaultMaxConcurrentCreates = 10
 	// DefaultJobTimeout is the value of a pool's jobTimeout when it is absent.
 	DefaultJobTimeout = 6 * time.Hour
+	// MaxPoolNameLength keeps runner names within 63 characters: a runner is named after its pool, a dash and
+	// 8 hexadecimal characters. It also keeps the name far below the 256 bytes of a sandbox label value.
+	MaxPoolNameLength = 54
 	// MaxKitsPerPool is the largest number of kits a pool can declare.
 	MaxKitsPerPool = 16
 )
@@ -61,7 +64,7 @@ type Controller struct {
 
 // A set of runners built from the same kits. Jobs select it through runs-on.
 type Pool struct {
-	// Identifies the pool and is the name to use in runs-on. It must be unique and contain no whitespace.
+	// Identifies the pool and is the name to use in runs-on. It must be unique, contain no whitespace and be at most 54 characters long.
 	Name string `yaml:"name" doc:"required"`
 	// Extra labels carried by the runners of the pool. They must not be empty or contain whitespace.
 	Labels []string `yaml:"labels"`
@@ -73,7 +76,7 @@ type Pool struct {
 	MinRunners int `yaml:"minRunners" doc:"default=0"`
 	// Largest number of runners the pool can have at the same time. It must be at least 1 and at least minRunners.
 	MaxRunners int `yaml:"maxRunners" doc:"required"`
-	// Longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive.
+	// Longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive. The controller deletes the sandbox of a runner older than this, counted from the creation of the sandbox or, once the runner has taken a job, from the start of the job; an idle warm runner is therefore replaced after it.
 	JobTimeout time.Duration `yaml:"jobTimeout" doc:"default=6h"`
 }
 

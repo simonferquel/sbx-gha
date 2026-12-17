@@ -1,0 +1,79 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/actions/scaleset"
+	"github.com/actions/scaleset/listener"
+	sandbox "github.com/docker/sandbox-sdk/go"
+
+	"github.com/simonferquel/sbx-gha/internal/config"
+	"github.com/simonferquel/sbx-gha/internal/provisioner"
+)
+
+// sandboxPollInterval is the wait between polls of a sandbox operation. It keeps the request rate
+// of the whole fleet far below the 2500 requests per minute the sandbox service allows per account.
+const sandboxPollInterval = 2 * time.Second
+
+// BuildInfo identifies the running binary to GitHub.
+type BuildInfo struct {
+	Version string
+	Commit  string
+}
+
+// Connect builds the clients of GitHub and of the sandbox service. It does not contact either service.
+func Connect(cfg *config.Config, creds Credentials, build BuildInfo, logger *slog.Logger) (Dependencies, error) {
+	github, err := newGitHubClient(cfg, creds, build)
+	if err != nil {
+		return Dependencies{}, fmt.Errorf("create the GitHub client: %w", err)
+	}
+	sandboxes, err := sandbox.NewCloudClient(sandbox.PATAuth(creds.DockerUsername, creds.DockerPAT), sandbox.WithClientPollInterval(sandboxPollInterval))
+	if err != nil {
+		return Dependencies{}, fmt.Errorf("create the sandbox client: %w", err)
+	}
+
+	owner, err := os.Hostname()
+	if err != nil || owner == "" {
+		owner = "sbx-gha"
+	}
+	return Dependencies{
+		ScaleSets:   github,
+		Runners:     github,
+		Provisioner: provisioner.New(sandboxes, provisioner.Options{Logger: logger}),
+		OpenSession: func(ctx context.Context, scaleSetID int) (Session, error) {
+			return github.MessageSessionClient(ctx, scaleSetID, owner)
+		},
+		Listen: func(ctx context.Context, session Session, cfg listener.Config, scaler listener.Scaler) error {
+			l, err := listener.New(session, cfg)
+			if err != nil {
+				return err
+			}
+			return l.Run(ctx, scaler)
+		},
+		Logger: logger,
+	}, nil
+}
+
+func newGitHubClient(cfg *config.Config, creds Credentials, build BuildInfo) (*scaleset.Client, error) {
+	info := scaleset.SystemInfo{System: "sbx-gha", Version: build.Version, CommitSHA: build.Commit, Subsystem: "controller"}
+	if app := cfg.GitHub.App; app != nil {
+		return scaleset.NewClientWithGitHubApp(scaleset.ClientWithGitHubAppConfig{
+			GitHubConfigURL: cfg.GitHub.URL,
+			GitHubAppAuth: scaleset.GitHubAppAuth{
+				ClientID:       app.ClientID,
+				InstallationID: app.InstallationID,
+				PrivateKey:     creds.GitHubAppPrivateKey,
+			},
+			SystemInfo: info,
+		})
+	}
+	return scaleset.NewClientWithPersonalAccessToken(scaleset.NewClientWithPersonalAccessTokenConfig{
+		GitHubConfigURL:     cfg.GitHub.URL,
+		PersonalAccessToken: creds.GitHubToken,
+		SystemInfo:          info,
+	})
+}

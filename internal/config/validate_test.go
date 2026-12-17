@@ -60,6 +60,7 @@ func TestValidateReportsProblemAtPath(t *testing.T) {
 		{"no pools", func(c *Config) { c.Pools = nil }, "pools"},
 		{"empty pool name", func(c *Config) { c.Pools[0].Name = "" }, "pools[0].name"},
 		{"pool name with whitespace", func(c *Config) { c.Pools[0].Name = "sbx go" }, "pools[0].name"},
+		{"pool name over the length limit", func(c *Config) { c.Pools[0].Name = strings.Repeat("a", MaxPoolNameLength+1) }, "pools[0].name"},
 		{"duplicate pool names", func(c *Config) { c.Pools = append(c.Pools, c.Pools[0]) }, "pools[1].name"},
 		{"empty label", func(c *Config) { c.Pools[0].Labels = []string{"linux", ""} }, "pools[0].labels[1]"},
 		{"label with whitespace", func(c *Config) { c.Pools[0].Labels = []string{"big box"} }, "pools[0].labels[0]"},
@@ -90,6 +91,7 @@ func TestValidateReportsProblemAtPath(t *testing.T) {
 
 func TestValidateAcceptsBoundaries(t *testing.T) {
 	cfg := validConfig()
+	cfg.Pools[0].Name = strings.Repeat("a", MaxPoolNameLength)
 	cfg.Pools[0].Kits = nil
 	for i := range MaxKitsPerPool {
 		cfg.Pools[0].Kits = append(cfg.Pools[0].Kits, Kit{Ref: "kit-" + string(rune('a'+i))})
