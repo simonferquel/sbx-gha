@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync"
 	"time"
 )
 
@@ -27,6 +28,34 @@ type instance struct {
 	jitter     func(time.Duration) time.Duration
 	redact     redactor
 	logger     *slog.Logger
+
+	mu       sync.Mutex
+	deadline time.Time
+}
+
+func newInstance(sandbox sandboxHandle, process processHandle, jobTimeout time.Duration, from time.Time) *instance {
+	i := &instance{sandbox: sandbox, process: process, jobTimeout: jobTimeout}
+	i.restartDeadline(from)
+	return i
+}
+
+// restartDeadline starts the time limit of the runner over from the given moment. No limit is
+// enforced when the job timeout is not positive.
+func (i *instance) restartDeadline(from time.Time) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.jobTimeout > 0 {
+		i.deadline = from.Add(i.jobTimeout)
+	}
+}
+
+func (i *instance) timeUntilDeadline() (time.Duration, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.deadline.IsZero() {
+		return 0, false
+	}
+	return time.Until(i.deadline), true
 }
 
 // jitterWithin spreads durations uniformly by up to the given fraction either way, so that runners
@@ -39,12 +68,22 @@ func jitterWithin(fraction float64) func(time.Duration) time.Duration {
 
 // Wait implements scaler.Instance. It checks the process every interval. Transient errors are retried
 // without limit; an error that is not expected to pass ends the wait after maxPermanentErrors in a row,
-// because the state of the runner can then not be known.
+// because the state of the runner can then not be known. The wait also ends, with an error, when the
+// runner outlives its time limit: the service was observed to postpone the expiry of a sandbox whose
+// process is polled, so the limit is enforced here.
 func (i *instance) Wait(ctx context.Context) error {
 	var failures, permanent int
 	for {
-		if err := sleep(ctx, i.jitter(i.interval)); err != nil {
+		pause := i.jitter(i.interval)
+		if remaining, limited := i.timeUntilDeadline(); limited {
+			pause = min(pause, max(remaining, 0))
+		}
+		if err := sleep(ctx, pause); err != nil {
 			return err
+		}
+		if remaining, limited := i.timeUntilDeadline(); limited && remaining <= 0 {
+			i.logger.Warn("runner exceeded its time limit", "time_limit", i.jobTimeout)
+			return fmt.Errorf("runner in sandbox %s exceeded its time limit of %s", i.sandboxID(), i.jobTimeout)
 		}
 		state, err := i.process.Poll(ctx)
 		if ctx.Err() != nil {
@@ -101,10 +140,11 @@ func (i *instance) reportExit(ctx context.Context, code *int) {
 	}
 }
 
-// JobStarted implements scaler.Instance by restarting the time limit of the sandbox, which counts
-// from its creation otherwise. A request lost to a transient error would let the sandbox be deleted in
+// JobStarted implements scaler.Instance by restarting the time limit of the runner, which counts
+// from the creation of its sandbox otherwise, locally and in the service. A request lost to a transient error would let the sandbox be deleted in
 // the middle of the job, so those are retried until the context ends.
 func (i *instance) JobStarted(ctx context.Context) error {
+	i.restartDeadline(time.Now())
 	backoff := renewBackoffStart
 	for {
 		err := i.sandbox.RenewTimeout(ctx, i.jobTimeout)

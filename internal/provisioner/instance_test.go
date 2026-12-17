@@ -475,3 +475,137 @@ func TestJobStartedStopsWhenTheContextIsCancelled(t *testing.T) {
 		}
 	})
 }
+
+func startedInstanceWithJobTimeout(t *testing.T, api *fakeAPI, jobTimeout time.Duration) (*instance, *syncBuffer) {
+	t.Helper()
+	logger, logs := newLogger()
+	req := testRequest()
+	req.Pool.JobTimeout = jobTimeout
+	started := mustStart(t, api, Options{WaitInterval: testInterval, Logger: logger}, req)
+	started.jitter = func(d time.Duration) time.Duration { return d }
+	return started, logs
+}
+
+func requireTimeLimitError(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "exceeded its time limit of 25s") || !strings.Contains(err.Error(), "sandbox sb-1") {
+		t.Fatalf("err = %v, want the time limit error naming the sandbox", err)
+	}
+}
+
+func TestWaitEndsExactlyAtTheTimeLimitOfARunnerThatNeverExits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeAPI()
+		inst, logs := startedInstanceWithJobTimeout(t, api, 25*time.Second)
+		begin := time.Now()
+
+		err := inst.Wait(context.Background())
+
+		requireTimeLimitError(t, err)
+		if elapsed := time.Since(begin); elapsed != 25*time.Second {
+			t.Errorf("Wait returned after %v, want 25s", elapsed)
+		}
+		if polls := len(api.sandbox.process.pollTimes()); polls != 2 {
+			t.Errorf("polls = %d, want 2 (at 10s and 20s)", polls)
+		}
+		if got := strings.Count(logs.String(), "runner exceeded its time limit"); got != 1 {
+			t.Errorf("time limit warnings = %d, want 1: %s", got, logs.String())
+		}
+	})
+}
+
+func TestJobStartedMovesTheDeadlineToTheJobStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeAPI()
+		inst, _ := startedInstanceWithJobTimeout(t, api, 25*time.Second)
+		begin := time.Now()
+		go func() {
+			time.Sleep(15 * time.Second)
+			_ = inst.JobStarted(context.Background())
+		}()
+
+		err := inst.Wait(context.Background())
+
+		requireTimeLimitError(t, err)
+		if elapsed := time.Since(begin); elapsed != 40*time.Second {
+			t.Errorf("Wait returned after %v, want 40s (job start at 15s plus the limit)", elapsed)
+		}
+	})
+}
+
+func TestTheDeadlineMovesEvenWhenRestartingTheSandboxTimeLimitFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeAPI()
+		api.sandbox.renewResults = []error{errDenied}
+		inst, _ := startedInstanceWithJobTimeout(t, api, 25*time.Second)
+		begin := time.Now()
+		renewed := make(chan error, 1)
+		go func() {
+			time.Sleep(15 * time.Second)
+			renewed <- inst.JobStarted(context.Background())
+		}()
+
+		err := inst.Wait(context.Background())
+
+		if renewErr := <-renewed; renewErr == nil {
+			t.Fatal("JobStarted succeeded, the test needs it to fail")
+		}
+		requireTimeLimitError(t, err)
+		if elapsed := time.Since(begin); elapsed != 40*time.Second {
+			t.Errorf("Wait returned after %v, want 40s", elapsed)
+		}
+	})
+}
+
+func TestTheDeadlineFiresWhileEveryPollFailsTransiently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeAPI()
+		for range 20 {
+			api.sandbox.process.script = append(api.sandbox.process.script, failing(errNetwork))
+		}
+		inst, _ := startedInstanceWithJobTimeout(t, api, 25*time.Second)
+		begin := time.Now()
+
+		err := inst.Wait(context.Background())
+
+		requireTimeLimitError(t, err)
+		if elapsed := time.Since(begin); elapsed != 25*time.Second {
+			t.Errorf("Wait returned after %v, want 25s", elapsed)
+		}
+	})
+}
+
+func TestTheDeadlineFiresWhileEveryPollFailsPermanently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeAPI()
+		for range 20 {
+			api.sandbox.process.script = append(api.sandbox.process.script, failing(errDenied), running())
+		}
+		inst, _ := startedInstanceWithJobTimeout(t, api, 25*time.Second)
+
+		requireTimeLimitError(t, inst.Wait(context.Background()))
+	})
+}
+
+func TestWaitEnforcesNoDeadlineWithoutAJobTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := newFakeAPI()
+		for range 1000 {
+			api.sandbox.process.script = append(api.sandbox.process.script, running())
+		}
+		api.sandbox.process.script = append(api.sandbox.process.script, exitedWith(0))
+		inst, _ := startedInstanceWithJobTimeout(t, api, 0)
+		begin := time.Now()
+
+		if err := inst.Wait(context.Background()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		if err := inst.JobStarted(context.Background()); err != nil {
+			t.Fatalf("JobStarted: %v", err)
+		}
+
+		if elapsed := time.Since(begin); elapsed != 1001*testInterval {
+			t.Errorf("Wait returned after %v, want %v", elapsed, 1001*testInterval)
+		}
+	})
+}

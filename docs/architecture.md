@@ -68,6 +68,16 @@ arguments, because all of those are readable on the sandbox.
   `jobTimeout` from that moment, and retries temporary errors (1 second, doubling to 30 seconds) until its
   context ends, because a lost request would let the sandbox be deleted in the middle of the job. The
   service does not report the deadline back.
+- **Time limit enforced by the controller.** The provisioner keeps its own deadline for every runner:
+  `jobTimeout` after the sandbox was requested, moved to `jobTimeout` after the call to `JobStarted`
+  (whatever the outcome of the request to the service). `Wait` returns an error once the deadline has
+  passed, whatever the checks of the process returned, and never sleeps past it; the pool then deletes
+  the sandbox like after any end of the wait. The reason is an observation of December 2026: the
+  service deletes an unpolled sandbox within seconds of its time limit, but a sandbox whose process
+  was polled every 2 or 10 seconds was deleted late (a 60 second limit: after 125 seconds) or not at
+  all within 6 minutes (a 120 second limit). The sandbox's own time limit remains the guard for
+  sandboxes that no controller watches, such as after a controller crash. A `jobTimeout` of zero
+  or less enforces no deadline.
 - **Runner process.** The runner command (by default `/home/agent/actions-runner/run.sh` in
   `/home/agent/actions-runner`) is started as a process in the sandbox, tagged `sbx-gha-runner`, with
   the JIT config in the variable `ACTIONS_RUNNER_INPUT_JITCONFIG` of that process only. It is not in
@@ -128,10 +138,6 @@ customization mechanism.
   all and filters by display-name prefix itself.
 - A process started in a sandbox through the API keeps running with no client attached, and the
   controller detects its exit by polling.
-- The service deletes an unpolled sandbox within seconds of its time limit, but polling the runner
-  process was observed to postpone the expiry, by more than 5 minutes past a 2 minute limit. The time
-  limit is therefore a leak guard whose moment of action cannot be relied on for a runner that is being
-  watched.
 - The sandbox deadline is not reported back, and process output retention is limited, so
   runner logs are to be streamed out as they are produced. The provisioner only logs the end of
   the output of a runner that failed.

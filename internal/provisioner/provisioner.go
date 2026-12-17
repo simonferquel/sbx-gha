@@ -91,6 +91,7 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 		return nil, err
 	}
 	redact := redactor(req.JITConfig)
+	startedAt := time.Now()
 	created, err := p.api.Create(ctx, spec)
 	if err != nil {
 		return nil, fmt.Errorf("create sandbox for runner %s: %s", req.Name, redact.describe(err))
@@ -107,15 +108,12 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 		return nil, fmt.Errorf("start runner process in sandbox %s: %s", created.ID(), redact.describeWithoutMessage(err))
 	}
 	logger.Info("runner started")
-	return &instance{
-		sandbox:    created,
-		process:    process,
-		jobTimeout: req.Pool.JobTimeout,
-		interval:   p.opts.WaitInterval,
-		jitter:     jitterWithin(0.2),
-		redact:     redact,
-		logger:     logger,
-	}, nil
+	inst := newInstance(created, process, req.Pool.JobTimeout, startedAt)
+	inst.interval = p.opts.WaitInterval
+	inst.jitter = jitterWithin(0.2)
+	inst.redact = redact
+	inst.logger = logger
+	return inst, nil
 }
 
 func (p *Provisioner) discard(ctx context.Context, created sandboxHandle, redact redactor, logger *slog.Logger) {
