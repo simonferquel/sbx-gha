@@ -67,9 +67,6 @@ func runController(args []string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "start the HTTP server: %v\n", err)
 		return 1
 	}
-	if httpListener != nil {
-		defer httpListener.Close()
-	}
 	deps, err := controller.Connect(cfg, creds, controller.BuildInfo{Version: version, Commit: commit}, logger)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s\n", redactor.String(err.Error()))

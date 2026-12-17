@@ -229,7 +229,7 @@ func TestRunControllerReportsBindFailureWithoutSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer taken.Close()
+	t.Cleanup(func() { _ = taken.Close() })
 	t.Setenv("SBX_GHA_DOCKER_USERNAME", "me")
 	t.Setenv("SBX_GHA_DOCKER_PAT", "docker-pat-marker")
 	t.Setenv("SBX_GHA_GITHUB_TOKEN", token)

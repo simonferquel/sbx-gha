@@ -83,7 +83,7 @@ func (h *harness) serveOnPipe() (*pipeListener, func(path string) (status int, b
 		if err != nil {
 			return 0, err.Error()
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(body)
 	}
@@ -214,7 +214,7 @@ func TestEndpointsAnswerOnlyGet(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 
 		if resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("POST /metrics = %d, want 405", resp.StatusCode)
