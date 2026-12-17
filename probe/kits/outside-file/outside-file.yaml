@@ -1,0 +1,14 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: mixin
+displayName: probe outside-file
+description: Mixin with a file outside /home/agent.
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+build: |
+  FROM busybox:1.37 AS build
+  RUN mkdir -p /out/usr/local/bin && printf '#!/bin/sh\necho from-mixin-x\n' > /out/usr/local/bin/probe-x \
+   && chmod 0755 /out/usr/local/bin/probe-x
+  FROM scratch
+  COPY --from=build /out/ /

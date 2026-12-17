@@ -18,6 +18,12 @@ var checks = map[string]check{
 	"listing":          checkListing,
 	"unattended-check": checkUnattendedCheck,
 	"cleanup":          checkCleanup,
+	"custom-kit":       checkCustomKit,
+	"docker":           checkDocker,
+	"mixins":           checkMixins,
+	"network":          checkNetwork,
+	"concurrency":      checkConcurrency,
+	"runner":           checkRunner,
 }
 
 func main() {

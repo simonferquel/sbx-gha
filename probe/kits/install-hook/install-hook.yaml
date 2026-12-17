@@ -1,0 +1,23 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: mixin
+displayName: probe install-hook
+description: Declaration-only mixin with a root install hook and no network policy.
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: |
+            {
+              echo "user: $(id -un) uid=$(id -u)"
+              echo "date: $(date -u +%FT%TZ)"
+              echo "curl archive.ubuntu.com: $(curl -s -o /dev/null -m 15 -w '%{http_code}' https://archive.ubuntu.com/ubuntu/ || echo fail)"
+              apt-get update >/dev/null 2>&1; echo "apt-get update exit: $?"
+              apt-get install -y cowsay >/dev/null 2>&1; echo "apt-get install cowsay exit: $?"
+              command -v cowsay || ls /usr/games/cowsay || echo no-cowsay
+            } > /var/log/probe-install.log 2>&1
+          user: "0"
+          description: Install cowsay as root

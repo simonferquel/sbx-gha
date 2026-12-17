@@ -1,0 +1,28 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: mixin
+displayName: probe install-hook-net
+description: Like install-hook, with an install-phase network allow list.
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      install:
+        allow:
+          - archive.ubuntu.com
+          - security.ubuntu.com
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: |
+            {
+              echo "user: $(id -un) uid=$(id -u)"
+              echo "curl archive.ubuntu.com: $(curl -s -o /dev/null -m 15 -w '%{http_code}' https://archive.ubuntu.com/ubuntu/ || echo fail)"
+              echo "curl example.com: $(curl -s -o /dev/null -m 15 -w '%{http_code}' https://example.com/ || echo fail)"
+              apt-get update >/dev/null 2>&1; echo "apt-get update exit: $?"
+              apt-get install -y cowsay >/dev/null 2>&1; echo "apt-get install cowsay exit: $?"
+              command -v cowsay || ls /usr/games/cowsay || echo no-cowsay
+            } > /var/log/probe-install-net.log 2>&1
+          user: "0"

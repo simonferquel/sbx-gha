@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PROBE_PHASES: "A"
-  PROBE_KITS: "longrun"
+  PROBE_PHASES: "B"
+  PROBE_KITS: "longrun ubuntu ubuntu/ubuntu-dockerd dockerd home-file outside-file symlink env install-hook install-hook-net startup-hook net-broad"
   PROBE_OUT: ${{ github.workspace }}/probe/out
 
 jobs:
@@ -41,34 +41,92 @@ jobs:
 
       - name: Phase A - basics
         if: contains(env.PROBE_PHASES, 'A')
+        continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe basics
       - name: Phase A - start unattended processes
         if: contains(env.PROBE_PHASES, 'A')
+        continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe unattended-start
       - name: Phase A - lifecycle and sizes
         if: contains(env.PROBE_PHASES, 'A')
+        continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe lifecycle
       - name: Phase A - listing
         if: contains(env.PROBE_PHASES, 'A')
+        continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe listing
       - name: Phase A - unattended check
         if: contains(env.PROBE_PHASES, 'A')
+        continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe unattended-check
+
+      - name: Phase B - custom kit
+        if: contains(env.PROBE_PHASES, 'B')
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: $RUNNER_TEMP/probe custom-kit
+      - name: Phase B - docker inside
+        if: contains(env.PROBE_PHASES, 'B')
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: $RUNNER_TEMP/probe docker
+      - name: Phase B - mixins
+        if: contains(env.PROBE_PHASES, 'B')
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: $RUNNER_TEMP/probe mixins
+      - name: Phase C - network
+        if: contains(env.PROBE_PHASES, 'C')
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: $RUNNER_TEMP/probe network
+      - name: Phase D - concurrency
+        if: contains(env.PROBE_PHASES, 'D')
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: $RUNNER_TEMP/probe concurrency
+      - name: Phase E - build the project runner kits
+        if: contains(env.PROBE_PHASES, 'E')
+        continue-on-error: true
+        run: |
+          git clone --depth 1 --branch simonferquel-clanker/runner-kits https://github.com/simonferquel/sbx-gha.git "$RUNNER_TEMP/runner-kits"
+          for kit in runner dockerd; do
+            case "$kit" in runner) tag=runner-base ;; dockerd) tag=runner-dockerd ;; esac
+            docker buildx build --builder kit-builder "$RUNNER_TEMP/runner-kits/kits/$kit" -f "$RUNNER_TEMP/runner-kits/kits/$kit/$kit.yaml" \
+              --platform linux/amd64 --provenance=mode=min --push -t "docker.io/simonferquel/sbx-gha:probe-$tag"
+          done
+      - name: Phase E - runner kit
+        if: contains(env.PROBE_PHASES, 'E')
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: $RUNNER_TEMP/probe runner
 
       - name: Cleanup probe sandboxes
         if: always()

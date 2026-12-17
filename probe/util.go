@@ -362,3 +362,35 @@ func deleteTimed(ctx context.Context, box *sandbox.Sandbox) (int64, error) {
 	err := box.Delete(ctx)
 	return time.Since(start).Milliseconds(), err
 }
+
+// scrubEnvValues keeps variable names and drops values, except for names that carry no credentials.
+func scrubEnvValues(env string) string {
+	var lines []string
+	for _, line := range strings.Split(env, "\n") {
+		name, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		switch strings.ToUpper(name) {
+		case "PATH", "HOME", "USER", "SHELL", "BASH_ENV", "LANG", "PWD", "HOSTNAME", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "NO_PROXY", "NODE_OPTIONS":
+			lines = append(lines, name+"="+value)
+		default:
+			if strings.Contains(strings.ToLower(name), "proxy") {
+				lines = append(lines, name+"="+stripUserinfo(value))
+			} else {
+				lines = append(lines, name+"=<value hidden>")
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func stripUserinfo(value string) string {
+	if scheme, rest, found := strings.Cut(value, "://"); found {
+		if at := strings.LastIndex(rest, "@"); at >= 0 && !strings.Contains(rest[:at], "/") {
+			rest = "***@" + rest[at+1:]
+		}
+		return scheme + "://" + rest
+	}
+	return value
+}

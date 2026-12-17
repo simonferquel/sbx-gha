@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
-# Builds and pushes probe kits. Usage: build.sh <kit-dir-name>...
-# Descriptor: kits/<name>/<name>.yaml (or $DESCRIPTOR_<name> override unused). Tag: probe-<name>.
+# Builds and pushes probe kits. Usage: build.sh <dir>[/<stem>]...
+# The descriptor is kits/<dir>/<stem>.yaml (stem defaults to dir); the tag is probe-<stem>.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=${PROBE_KIT_REPO:-docker.io/simonferquel/sbx-gha}
 platform=${PROBE_KIT_PLATFORM:-linux/amd64}
-mkdir -p "${PROBE_OUT:-out}"
-for kit in "$@"; do
-  descriptor=$(ls "$here/$kit"/*.yaml | head -n 1)
+out=${PROBE_OUT:-out}
+mkdir -p "$out"
+for spec in "$@"; do
+  dir=${spec%%/*}
+  stem=${spec#*/}
+  [ "$stem" = "$spec" ] && stem=$dir
   start=$(date +%s)
-  if docker buildx build --builder kit-builder "$here/$kit" -f "$descriptor" \
+  if docker buildx build --builder kit-builder "$here/$dir" -f "$here/$dir/$stem.yaml" \
       --platform "$platform" --provenance=mode=min --push \
-      --metadata-file "/tmp/$kit-metadata.json" -t "$repo:probe-$kit" 2>"/tmp/$kit-build.log"; then
-    digest=$(jq -r '."containerimage.digest"' "/tmp/$kit-metadata.json")
-    echo "built $kit digest=$digest seconds=$(( $(date +%s) - start ))"
-    echo "$kit $digest" >> "${PROBE_OUT:-out}/kit-digests.txt"
+      --metadata-file "/tmp/$stem-metadata.json" -t "$repo:probe-$stem" 2>"/tmp/$stem-build.log"; then
+    digest=$(jq -r '."containerimage.digest"' "/tmp/$stem-metadata.json")
+    echo "built $stem digest=$digest seconds=$(( $(date +%s) - start ))"
+    echo "$stem $digest $(( $(date +%s) - start ))s" >> "$out/kit-digests.txt"
   else
-    echo "BUILD FAILED $kit"; tail -n 30 "/tmp/$kit-build.log"
-    echo "$kit FAILED" >> "${PROBE_OUT:-out}/kit-digests.txt"
+    echo "BUILD FAILED $stem"; tail -n 30 "/tmp/$stem-build.log"
+    echo "$stem FAILED" >> "$out/kit-digests.txt"
+    cp "/tmp/$stem-build.log" "$out/kit-build-$stem.log"
   fi
 done

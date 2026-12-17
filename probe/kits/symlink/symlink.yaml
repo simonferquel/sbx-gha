@@ -1,0 +1,14 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: mixin
+displayName: probe symlink
+description: Mixin with a symlink under /home/agent.
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+build: |
+  FROM busybox:1.37 AS build
+  RUN mkdir -p /out/home/agent && echo from-mixin-a > /out/home/agent/probe-a.txt \
+   && ln -s probe-a.txt /out/home/agent/probe-link && chown -R 1000:1000 /out/home
+  FROM scratch
+  COPY --from=build /out/ /

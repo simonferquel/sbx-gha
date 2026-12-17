@@ -1,0 +1,13 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: mixin
+displayName: probe dockerd
+description: Declaration-only mixin that requests dockerd@1.
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+requires:
+  - deb/docker-ce
+
+capabilities:
+  - type: com.docker.sandbox/dockerd@1

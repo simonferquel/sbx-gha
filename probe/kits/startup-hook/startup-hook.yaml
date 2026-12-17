@@ -1,0 +1,25 @@
+# syntax=docker/sandbox-kit:3.0.0-m.14@sha256:fcd2684c83ae7b17dd4b757d8ff1ab207908453cd457e013c21cc574fd6e20cd
+schemaVersion: "3"
+kind: mixin
+displayName: probe startup-hook
+description: Declaration-only mixin with startup hooks.
+licenses:
+  - Apache-2.0
+version: "1.0.0"
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        - command: |
+            {
+              echo "boot: $(date -u +%FT%TZ)"
+              echo "user: $(id -un) uid=$(id -u)"
+              echo "env names: $(env | cut -d= -f1 | sort | tr '\n' ' ')"
+            } >> /tmp/probe-startup-root.log
+          user: "0"
+        - command: |
+            {
+              echo "boot: $(date -u +%FT%TZ)"
+              echo "user: $(id -un) uid=$(id -u)"
+            } >> /tmp/probe-startup-agent.log
+          user: agent
