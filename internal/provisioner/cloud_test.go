@@ -249,35 +249,38 @@ func TestCloudWaitFailsWhenTheSandboxIsDeleted(t *testing.T) {
 	}
 }
 
+// The service deletes an unpolled sandbox within a few seconds of its deadline. The checkpoint lies after the
+// original deadline and before the restarted one: with the restart, the sandbox must still exist there; without
+// it, it is gone. Nothing polls the runner process meanwhile, because polling was observed to postpone the
+// expiry of the time limit.
 func TestCloudTimeLimitRestartsWhenTheJobStartsAndDeletesTheSandbox(t *testing.T) {
-	const jobTimeout = time.Minute
+	const (
+		jobTimeout   = time.Minute
+		jobStartedAt = 40 * time.Second
+		checkpoint   = 82 * time.Second
+		expiryGrace  = 40 * time.Second
+	)
 	c := newCloudCase(t, "timelimit", jobTimeout, longRunner)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	begin := time.Now()
 	instance := c.start(ctx)
-	waited := waitAsync(ctx, instance)
 
-	time.Sleep(40 * time.Second)
+	time.Sleep(time.Until(begin.Add(jobStartedAt)))
 	if err := instance.JobStarted(ctx); err != nil {
 		t.Fatalf("JobStarted: %v", err)
 	}
 	restarted := time.Now()
-	time.Sleep(time.Until(begin.Add(jobTimeout + 20*time.Second)))
+	time.Sleep(time.Until(begin.Add(checkpoint)))
 	if !c.exists(ctx) {
 		t.Fatalf("the sandbox was deleted %v after its creation, although its time limit was restarted at %v", time.Since(begin), restarted.Sub(begin))
 	}
 
-	select {
-	case err := <-waited:
-		if err == nil {
-			t.Error("Wait returned nil although the sandbox expired while the runner was running")
+	for c.exists(ctx) {
+		if time.Now().After(restarted.Add(jobTimeout + expiryGrace)) {
+			t.Fatal("the sandbox was not deleted when its restarted time limit expired")
 		}
-	case <-time.After(time.Until(restarted.Add(jobTimeout + 2*time.Minute))):
-		t.Fatal("the sandbox was not deleted when its restarted time limit expired")
-	}
-	if c.exists(ctx) {
-		t.Error("the sandbox still exists after Wait returned")
+		time.Sleep(2 * time.Second)
 	}
 }
 

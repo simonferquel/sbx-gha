@@ -128,6 +128,10 @@ customization mechanism.
   all and filters by display-name prefix itself.
 - A process started in a sandbox through the API keeps running with no client attached, and the
   controller detects its exit by polling.
+- The service deletes an unpolled sandbox within seconds of its time limit, but polling the runner
+  process was observed to postpone the expiry, by more than 5 minutes past a 2 minute limit. The time
+  limit is therefore a leak guard whose moment of action cannot be relied on for a runner that is being
+  watched.
 - The sandbox deadline is not reported back, and process output retention is limited, so
   runner logs are to be streamed out as they are produced. The provisioner only logs the end of
   the output of a runner that failed.
