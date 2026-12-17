@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -79,11 +80,24 @@ func (h *redactingHandler) attr(attr slog.Attr) slog.Attr {
 		}
 		return slog.Group(attr.Key, clean...)
 	case slog.KindAny:
-		text := fmt.Sprint(value.Any())
+		text := textOf(value.Any())
 		if clean := h.redactor.String(text); clean != text {
 			return slog.String(attr.Key, clean)
 		}
 	default:
 	}
 	return slog.Attr{Key: attr.Key, Value: value}
+}
+
+// textOf returns what slog's text handler prints for a value of kind Any.
+func textOf(value any) string {
+	if marshaler, ok := value.(encoding.TextMarshaler); ok {
+		if text, err := marshaler.MarshalText(); err == nil {
+			return string(text)
+		}
+	}
+	if bytes, ok := value.([]byte); ok {
+		return string(bytes)
+	}
+	return fmt.Sprintf("%+v", value)
 }

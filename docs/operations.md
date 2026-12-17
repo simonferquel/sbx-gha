@@ -11,8 +11,13 @@ calls fail does not stop the others.
 ## Credentials
 
 Credentials come from the environment only, never from flags or the configuration file. A missing
-variable is reported by name at start-up and the command exits with code 1. Values never appear in logs
-or error messages: the controller replaces them with `[redacted]` in everything it logs.
+variable (empty, or only whitespace) is reported by name at start-up and the command exits with code 1.
+
+The controller replaces the Docker token, the GitHub token and the GitHub App private key with
+`[redacted]` in its logs and in start-up errors whenever they appear verbatim. Tokens that the libraries
+obtain at run time, such as GitHub App installation tokens and message queue tokens, are not known to
+the redactor. The errors of the GitHub library carry request URLs and response bodies, not request
+headers, so credentials sent in headers do not show up in them.
 
 | Variable | Needed when | Content |
 |----------|-------------|---------|
@@ -85,6 +90,9 @@ time limit deletes them, and the scale sets stay in place.
 - Runners left by a previous controller are not tracked by the new one: there is no adoption of
   existing runners yet. After a restart, idle runners and sandboxes of the previous process stay
   registered until their time limit deletes the sandbox, and the new controller does not count them.
+- The scale set of a pool is looked up or created until that first succeeds, and not again. If it is
+  deleted on GitHub while the controller runs, the pool retries every minute against the deleted
+  scale set until the controller is restarted.
 - One controller per scale set: two controllers running the same pool name are not supported.
 - Starting a controller soon after another one stopped may find the previous message session still
   open on the service. This has not been tested; the retry with a delay is the expected recovery.

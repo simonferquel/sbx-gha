@@ -15,6 +15,10 @@ type printsSecret struct{}
 
 func (printsSecret) String() string { return "token=" + secret }
 
+type marshalsSecret struct{}
+
+func (marshalsSecret) MarshalText() ([]byte, error) { return []byte("token=" + secret), nil }
+
 func TestRedactingHandlerScrubsMessageAttributesErrorsAndGroups(t *testing.T) {
 	var out bytes.Buffer
 	handler := NewRedactingHandler(slog.NewTextHandler(&out, nil), NewRedactor(secret))
@@ -24,6 +28,8 @@ func TestRedactingHandlerScrubsMessageAttributesErrorsAndGroups(t *testing.T) {
 		"text", "x "+secret,
 		"err", fmt.Errorf("request failed: %w", errors.New("body "+secret)),
 		"stringer", printsSecret{},
+		"bytes", []byte("raw "+secret),
+		"marshaler", marshalsSecret{},
 		slog.Group("nested", slog.String("inner", secret)),
 	)
 	logger.WithGroup("grouped").Info("later", "value", secret)
@@ -32,8 +38,8 @@ func TestRedactingHandlerScrubsMessageAttributesErrorsAndGroups(t *testing.T) {
 	if strings.Contains(logs, secret) {
 		t.Fatalf("logs contain the secret:\n%s", logs)
 	}
-	if got := strings.Count(logs, redacted); got < 8 {
-		t.Fatalf("found %d redactions, want at least 8:\n%s", got, logs)
+	if got := strings.Count(logs, redacted); got < 10 {
+		t.Fatalf("found %d redactions, want at least 10:\n%s", got, logs)
 	}
 }
 

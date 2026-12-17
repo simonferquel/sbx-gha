@@ -159,4 +159,4 @@ customization mechanism.
 | Controller (`sbx-gha run`: one listener per pool, restart with backoff, shutdown) | done; does not adopt runners of a previous process yet, see [operations](operations.md) |
 | Reconciliation and failure handling | not started |
 | Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; sandbox creation checked on the cloud service, no job run yet |
-| Observability (logs, metrics, health endpoint) | not started |
+| Observability | logs on stderr exist; metrics and a health endpoint are not started |

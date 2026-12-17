@@ -60,7 +60,7 @@ func TestRunControllerNamesMissingEnvironmentVariables(t *testing.T) {
 	}
 }
 
-func TestRunControllerKeepsCredentialsOutOfErrors(t *testing.T) {
+func TestRunControllerReportsBadPrivateKeyWithoutItsContent(t *testing.T) {
 	const (
 		dockerPAT = "docker-pat-marker"
 		keyMarker = "private-key-marker"

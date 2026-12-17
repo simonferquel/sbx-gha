@@ -65,9 +65,11 @@ func Run(ctx context.Context, cfg *config.Config, deps Dependencies) {
 	deps.Logger.Info("shutting down")
 	running.Wait()
 	shutdownPools(supervisors, deps.Logger)
+	var closing sync.WaitGroup
 	for _, s := range supervisors {
-		s.closeSession()
+		closing.Go(s.closeSession)
 	}
+	closing.Wait()
 }
 
 func shutdownPools(supervisors []*supervisor, logger *slog.Logger) {

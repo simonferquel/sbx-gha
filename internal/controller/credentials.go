@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/simonferquel/sbx-gha/internal/config"
 )
@@ -31,7 +32,7 @@ func (c Credentials) Secrets() []string {
 }
 
 // LoadCredentials reads the credentials the configuration needs from the environment, and the GitHub App key from its file.
-// The returned error names every missing variable and never contains a credential.
+// A variable that is empty or only whitespace counts as missing. The returned error names every missing variable and never contains a credential.
 func LoadCredentials(cfg *config.Config, getenv func(string) string) (Credentials, error) {
 	creds := Credentials{
 		DockerUsername: getenv(EnvDockerUsername),
@@ -45,7 +46,7 @@ func LoadCredentials(cfg *config.Config, getenv func(string) string) (Credential
 
 	var problems []error
 	for _, name := range required {
-		if getenv(name) == "" {
+		if strings.TrimSpace(getenv(name)) == "" {
 			problems = append(problems, fmt.Errorf("environment variable %s is not set", name))
 		}
 	}

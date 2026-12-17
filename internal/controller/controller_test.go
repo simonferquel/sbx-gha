@@ -19,8 +19,11 @@ import (
 )
 
 type fakeSession struct {
-	mu     sync.Mutex
-	closed bool
+	mu       sync.Mutex
+	closed   bool
+	closeErr error
+	acquired int
+	slowness time.Duration
 }
 
 func (s *fakeSession) GetMessage(context.Context, int, int) (*scaleset.RunnerScaleSetMessage, error) {
@@ -28,17 +31,38 @@ func (s *fakeSession) GetMessage(context.Context, int, int) (*scaleset.RunnerSca
 }
 func (s *fakeSession) DeleteMessage(context.Context, int) error { return nil }
 func (s *fakeSession) AcquireJobs(context.Context, []int64) ([]int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.acquired++
 	return nil, nil
+}
+
+func (s *fakeSession) acquisitions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.acquired
 }
 func (s *fakeSession) Session() scaleset.RunnerScaleSetSession {
 	return scaleset.RunnerScaleSetSession{}
 }
 
-func (s *fakeSession) Close(context.Context) error {
+// Close fails like a request would when its context is already done.
+func (s *fakeSession) Close(ctx context.Context) error {
+	time.Sleep(s.slowness)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		s.closeErr = err
+		return err
+	}
 	s.closed = true
 	return nil
+}
+
+func (s *fakeSession) closeError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closeErr
 }
 
 func (s *fakeSession) isClosed() bool {
@@ -110,6 +134,7 @@ type harness struct {
 	startGate   chan struct{}
 	waitBlocker chan struct{}
 	secrets     []string
+	closeDelay  time.Duration
 
 	mu             sync.Mutex
 	poolByID       map[int]string
@@ -219,7 +244,7 @@ func (h *harness) Start(ctx context.Context, _ scaler.StartRequest) (scaler.Inst
 func (h *harness) openSession(_ context.Context, scaleSetID int) (Session, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	session := &fakeSession{}
+	session := &fakeSession{slowness: h.closeDelay}
 	pool := h.poolByID[scaleSetID]
 	h.sessions[pool] = append(h.sessions[pool], session)
 	return session, nil
@@ -283,6 +308,12 @@ func (h *harness) callTimes(pool string) []time.Time {
 		times = append(times, call.at)
 	}
 	return times
+}
+
+func (h *harness) sessionsOf(pool string) []*fakeSession {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]*fakeSession(nil), h.sessions[pool]...)
 }
 
 func (h *harness) firstScaler(pool string) listener.Scaler {
@@ -465,7 +496,7 @@ func TestRunCancelShutsDownEveryPoolAndClosesSessions(t *testing.T) {
 		for pool, sessions := range h.sessions {
 			for i, session := range sessions {
 				if !session.isClosed() {
-					t.Errorf("session %d of pool %s was left open", i, pool)
+					t.Errorf("session %d of pool %s was left open (close error: %v)", i, pool, session.closeError())
 				}
 			}
 		}
@@ -555,15 +586,20 @@ func TestRunKeepsSecretsOutOfLogs(t *testing.T) {
 	})
 }
 
-func TestCurrentSessionForwardsJobsToTheOpenSessionOnly(t *testing.T) {
+func TestCurrentSessionForwardsJobsToTheLatestSessionOnly(t *testing.T) {
 	var jobs currentSession
+	first, second := &fakeSession{}, &fakeSession{}
 	if _, err := jobs.AcquireJobs(context.Background(), []int64{1}); err == nil {
 		t.Fatal("AcquireJobs without a session = nil error, want an error")
 	}
 
-	jobs.set(&fakeSession{})
+	jobs.set(first)
+	jobs.set(second)
 	if _, err := jobs.AcquireJobs(context.Background(), []int64{1}); err != nil {
 		t.Fatalf("AcquireJobs with a session = %v, want nil", err)
+	}
+	if first.acquisitions() != 0 || second.acquisitions() != 1 {
+		t.Errorf("acquisitions = %d on the first session and %d on the second, want 0 and 1", first.acquisitions(), second.acquisitions())
 	}
 
 	jobs.set(nil)
@@ -572,7 +608,7 @@ func TestCurrentSessionForwardsJobsToTheOpenSessionOnly(t *testing.T) {
 	}
 }
 
-func TestRunRefusesJobAcquisitionWhileNoSessionIsOpen(t *testing.T) {
+func TestRunAcquiresJobsOnlyThroughTheOpenSession(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(1, testPool("a", 0))
 		h.listen = func(_ string, call int, ctx context.Context, _ listener.Scaler) error {
@@ -583,14 +619,38 @@ func TestRunRefusesJobAcquisitionWhileNoSessionIsOpen(t *testing.T) {
 			return ctx.Err()
 		}
 		stop := h.start()
-		time.Sleep(500 * time.Millisecond)
-
 		jobAvailable := &scaleset.RunnerScaleSetMessage{JobAvailableMessages: []*scaleset.JobAvailable{{}}}
-		err := h.firstScaler("a").Scale(context.Background(), jobAvailable)
 
+		time.Sleep(500 * time.Millisecond)
+		err := h.firstScaler("a").Scale(context.Background(), jobAvailable)
 		if err == nil || !strings.Contains(err.Error(), "no message session is open") {
 			t.Errorf("Scale during the restart delay = %v, want a refusal because no session is open", err)
 		}
+
+		time.Sleep(time.Second)
+		if err := h.firstScaler("a").Scale(context.Background(), jobAvailable); err != nil {
+			t.Errorf("Scale after the restart = %v, want nil", err)
+		}
+		sessions := h.sessionsOf("a")
+		if len(sessions) != 2 || sessions[0].acquisitions() != 0 || sessions[1].acquisitions() != 1 {
+			t.Errorf("sessions = %d, want 2 with the acquisition on the second only", len(sessions))
+		}
 		stop()
+	})
+}
+
+func TestRunClosesSessionsOfAllPoolsAtTheSameTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(1, testPool("a", 0), testPool("b", 0), testPool("c", 0))
+		h.closeDelay = 5 * time.Second
+		stop := h.start()
+		synctest.Wait()
+
+		cancelledAt := time.Now()
+		stop()
+
+		if got := time.Since(cancelledAt); got != h.closeDelay {
+			t.Errorf("closing three sessions took %v, want %v: one close time for all", got, h.closeDelay)
+		}
 	})
 }

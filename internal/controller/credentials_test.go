@@ -68,3 +68,13 @@ func TestLoadCredentialsFailsOnUnreadablePrivateKey(t *testing.T) {
 		t.Fatalf("LoadCredentials() = %v, want an error naming %s", err, missing)
 	}
 }
+
+func TestLoadCredentialsTreatsBlankVariableAsMissing(t *testing.T) {
+	env := envFrom(map[string]string{EnvDockerUsername: "me", EnvDockerPAT: " \t\n", EnvGitHubToken: "ghp"})
+
+	_, err := LoadCredentials(&config.Config{}, env)
+
+	if err == nil || !strings.Contains(err.Error(), "environment variable "+EnvDockerPAT+" is not set") {
+		t.Fatalf("LoadCredentials() = %v, want %s reported as not set", err, EnvDockerPAT)
+	}
+}
