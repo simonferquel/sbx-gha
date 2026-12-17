@@ -133,6 +133,8 @@ type fakeProvisioner struct {
 	ignoreContext bool
 	// fail returns the error of the numbered start (1-based), or nil to let it succeed.
 	fail func(call int) error
+	// jobStartedErr is returned by JobStarted of the instances it creates.
+	jobStartedErr error
 
 	mu          sync.Mutex
 	requests    []StartRequest
@@ -170,7 +172,7 @@ func (p *fakeProvisioner) Start(ctx context.Context, req StartRequest) (Instance
 		}
 	}
 
-	instance := &fakeInstance{name: req.Name, events: p.events, exited: make(chan struct{})}
+	instance := &fakeInstance{name: req.Name, events: p.events, exited: make(chan struct{}), jobStartedErr: p.jobStartedErr}
 	p.mu.Lock()
 	p.instances[req.Name] = instance
 	p.mu.Unlock()
@@ -209,7 +211,13 @@ type fakeInstance struct {
 	exited chan struct{}
 	once   sync.Once
 	// waitErr is what Wait returns once the instance has exited.
-	waitErr error
+	waitErr       error
+	jobStartedErr error
+}
+
+func (i *fakeInstance) JobStarted(context.Context) error {
+	i.events.add("jobstarted:%s", i.name)
+	return i.jobStartedErr
 }
 
 func (i *fakeInstance) Wait(ctx context.Context) error {
@@ -294,6 +302,8 @@ func (h *harness) mustScale(msg *scaleset.RunnerScaleSetMessage) {
 func (h *harness) started() []string { return h.prov.startedNames() }
 
 func (h *harness) removed() []string { return h.events.withPrefix("remove:") }
+
+func (h *harness) jobReports() []string { return h.events.withPrefix("jobstarted:") }
 
 func (h *harness) deleted() []string { return h.events.withPrefix("delete:") }
 

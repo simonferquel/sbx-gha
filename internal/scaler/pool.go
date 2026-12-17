@@ -57,7 +57,11 @@ type runner struct {
 	everBusy bool
 	// finished is set once GitHub reports the job completed: the runner is about to exit and no longer counts as live.
 	finished bool
-	instance Instance
+	// jobReported and jobPending track the one Instance.JobStarted call of the runner:
+	// pending until the instance exists and the call is made.
+	jobReported bool
+	jobPending  bool
+	instance    Instance
 }
 
 // Pool scales the runners of one pool. It implements listener.Scaler.
@@ -118,7 +122,7 @@ func (p *Pool) Scale(ctx context.Context, msg *scaleset.RunnerScaleSetMessage) e
 	}
 	if msg != nil {
 		for _, started := range msg.JobStartedMessages {
-			p.markBusyLocked(started.RunnerName)
+			p.markNamedRunnerBusyLocked(started.RunnerName)
 		}
 		for _, completed := range msg.JobCompletedMessages {
 			p.markFinishedLocked(completed.RunnerName)
@@ -170,14 +174,39 @@ func (p *Pool) acquireJobs(ctx context.Context, msg *scaleset.RunnerScaleSetMess
 	return nil
 }
 
-func (p *Pool) markBusyLocked(name string) {
+func (p *Pool) markNamedRunnerBusyLocked(name string) {
 	r, ok := p.runners[name]
 	if !ok {
 		p.logger.Debug("job started on an unknown runner", "runner", name)
 		return
 	}
+	p.markBusyLocked(r)
+}
+
+func (p *Pool) markBusyLocked(r *runner) {
 	r.state = runnerBusy
 	r.everBusy = true
+	if !r.jobReported {
+		r.jobReported = true
+		r.jobPending = true
+	}
+	p.reportJobLocked(r)
+}
+
+func (p *Pool) reportJobLocked(r *runner) {
+	if p.closed || !r.jobPending || r.instance == nil {
+		return
+	}
+	r.jobPending = false
+	p.wg.Add(1)
+	go p.reportJob(r)
+}
+
+func (p *Pool) reportJob(r *runner) {
+	defer p.wg.Done()
+	if err := r.instance.JobStarted(p.ctx); err != nil && p.ctx.Err() == nil {
+		p.logger.Warn("telling the runner environment about its job failed", "runner", r.name, "error", err)
+	}
 }
 
 func (p *Pool) markFinishedLocked(name string) {
@@ -331,6 +360,7 @@ func (p *Pool) registerStarted(r *runner, runnerID int64, instance Instance) {
 	if r.state == runnerStarting {
 		r.state = runnerIdle
 	}
+	p.reportJobLocked(r)
 	p.backoff = 0
 	p.nextStartAt = time.Time{}
 	p.logger.Info("runner started", "runner", r.name, "runnerID", r.id)
@@ -375,8 +405,7 @@ func (p *Pool) remove(r *runner) {
 		p.logger.Info("runner has a job, keeping it", "runner", r.name)
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		r.state = runnerBusy
-		r.everBusy = true
+		p.markBusyLocked(r)
 	default:
 		p.logger.Warn("removing idle runner failed", "runner", r.name, "error", err)
 		p.mu.Lock()

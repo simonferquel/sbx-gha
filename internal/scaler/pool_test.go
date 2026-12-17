@@ -751,3 +751,93 @@ func TestRunnerExitDuringRemovalDeletesInstanceOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestJobStartedIsReportedToTheInstanceOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.mustScale(assigned(1))
+		name := h.started()[0]
+
+		h.mustScale(jobStarted(name))
+		h.mustScale(jobStarted(name))
+
+		if got := h.jobReports(); !slices.Equal(got, []string{name}) {
+			t.Errorf("job reports = %v, want [%s] exactly once", got, name)
+		}
+	})
+}
+
+func TestJobStartedBeforeTheStartCompletesIsReportedAfterIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		gate := make(chan struct{})
+		h.prov.gate = gate
+		h.mustScale(assigned(1))
+		name := h.started()[0]
+		h.mustScale(jobStarted(name))
+		if got := h.jobReports(); len(got) != 0 {
+			t.Fatalf("job reported %v before the instance exists", got)
+		}
+
+		close(gate)
+		synctest.Wait()
+
+		if got := h.jobReports(); !slices.Equal(got, []string{name}) {
+			t.Errorf("job reports = %v, want [%s] once the start completed", got, name)
+		}
+	})
+}
+
+func TestJobReportFailureIsLoggedAndRunnerStaysBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.prov.jobStartedErr = errors.New("restart refused")
+		h.mustScale(assigned(1))
+		name := h.started()[0]
+
+		h.mustScale(jobStarted(name))
+		h.mustScale(assigned(0))
+
+		logs := h.logs.String()
+		if !strings.Contains(logs, "restart refused") || !strings.Contains(logs, name) {
+			t.Errorf("the failure was not logged with the runner name:\n%s", logs)
+		}
+		if got := h.removed(); len(got) != 0 {
+			t.Errorf("removed %v: a runner whose job report failed must stay busy", got)
+		}
+	})
+}
+
+func TestJobIsNotReportedForRunnersWithoutJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.mustScale(assigned(3))
+		names := h.started()
+		h.mustScale(jobStarted(names[0]))
+
+		h.prov.instance(names[1]).exit()
+		h.mustScale(assigned(1))
+
+		if got := h.jobReports(); !slices.Equal(got, []string{names[0]}) {
+			t.Errorf("job reports = %v, want only [%s]", got, names[0])
+		}
+	})
+}
+
+func TestJobStillRunningDuringRemovalIsReportedToTheInstance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.gh.removeErr = func(int) error {
+			return fmt.Errorf("request failed: %w", scaleset.JobStillRunningError)
+		}
+		h.mustScale(assigned(2))
+
+		h.mustScale(assigned(1))
+		h.mustScale(nil)
+
+		removed := h.removed()
+		if got := h.jobReports(); len(got) != len(removed) || !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(removed))) {
+			t.Errorf("job reports = %v, want one for each runner found busy %v", got, removed)
+		}
+	})
+}

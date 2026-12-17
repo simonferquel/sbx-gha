@@ -26,8 +26,10 @@ assigned to each pool and creates or deletes sandboxes to match. It keeps no dat
      `<pool>-<random>`, and a server-side timeout set to delete the sandbox, as a leak guard;
    - starts the runner process in the sandbox, passing the JIT config in the process
      environment only.
-4. The runner takes one job and exits. When the controller sees the process exit it starts a
-   replacement if the target still calls for one, without waiting for the sandbox deletion,
+4. When a runner takes a job, the controller tells its sandbox once, so that the sandbox can
+   restart its time limit, which counts from its creation: a warm runner that waited long
+   would otherwise be killed in the middle of its job. The runner exits after the job. When the
+   controller sees the process exit it starts a replacement if the target still calls for one, without waiting for the sandbox deletion,
    and deletes the sandbox. If the runner died before taking a job, the controller also
    removes its registration from GitHub. A runner whose job GitHub reports completed no longer
    counts as live, and a runner that exits before that report lowers the cached assigned job
@@ -83,13 +85,17 @@ customization mechanism.
 
 ## Known limits
 
-- Sandboxes cannot be listed by label, so the controller filters by display-name prefix.
+- Sandboxes cannot be listed by label or filtered by name prefix, so the controller lists them
+  all and filters by display-name prefix itself.
+- A process started in a sandbox through the API keeps running with no client attached, and the
+  controller detects its exit by polling.
 - The sandbox deadline is not reported back, and process output retention is limited, so
   runner logs are streamed out as they are produced.
 - Not in the first version: several controller replicas per pool, macOS and Windows runners,
   shared build caches between runners, a hosted UI.
 - Not yet measured: the time from job queued to runner ready, expected to be dominated by
-  sandbox creation. A non-zero `minRunners` keeps warm runners for pools that need low latency.
+  sandbox creation (a first probe measured about 5 seconds for the creation alone). A non-zero
+  `minRunners` keeps warm runners for pools that need low latency.
 
 ## Implementation status
 

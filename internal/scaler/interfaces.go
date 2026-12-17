@@ -32,6 +32,9 @@ type Instance interface {
 	// transient failures themselves. It also returns when the environment disappears on its own, for
 	// example when its time limit expires. The pool treats any return as the end of the runner.
 	Wait(ctx context.Context) error
+	// JobStarted tells the environment that its runner has taken a job. The pool calls it at most once,
+	// so that an implementation can restart a time limit counted from the creation of the environment.
+	JobStarted(ctx context.Context) error
 	// Delete removes the environment. It is idempotent.
 	Delete(ctx context.Context) error
 }
