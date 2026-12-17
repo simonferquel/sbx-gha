@@ -20,6 +20,7 @@ The targets and what each one checks are listed in [AGENTS.md](../AGENTS.md#veri
 | Path | Contents |
 |------|----------|
 | `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
+| `internal/docscheck/` | The documentation check run by `go test`: relative links resolve and `docs/` matches the map in `AGENTS.md` |
 | `docs/` | Documentation, indexed by the map in `AGENTS.md` |
 | `.github/workflows/ci.yml` | The CI workflow |
 | `.golangci.yml` | Linter configuration |
