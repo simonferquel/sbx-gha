@@ -285,6 +285,12 @@ func (h *harness) callTimes(pool string) []time.Time {
 	return times
 }
 
+func (h *harness) firstScaler(pool string) listener.Scaler {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.calls[pool][0].scaler
+}
+
 func gaps(times []time.Time) []time.Duration {
 	var out []time.Duration
 	for i := 1; i < len(times); i++ {
@@ -546,5 +552,45 @@ func TestRunKeepsSecretsOutOfLogs(t *testing.T) {
 		if !strings.Contains(logs, "pool=a") || !strings.Contains(logs, "pool=b") || !strings.Contains(logs, redacted) {
 			t.Errorf("logs lack the pools or the redaction marker:\n%s", logs)
 		}
+	})
+}
+
+func TestCurrentSessionForwardsJobsToTheOpenSessionOnly(t *testing.T) {
+	var jobs currentSession
+	if _, err := jobs.AcquireJobs(context.Background(), []int64{1}); err == nil {
+		t.Fatal("AcquireJobs without a session = nil error, want an error")
+	}
+
+	jobs.set(&fakeSession{})
+	if _, err := jobs.AcquireJobs(context.Background(), []int64{1}); err != nil {
+		t.Fatalf("AcquireJobs with a session = %v, want nil", err)
+	}
+
+	jobs.set(nil)
+	if _, err := jobs.AcquireJobs(context.Background(), []int64{1}); err == nil {
+		t.Fatal("AcquireJobs after the session was dropped = nil error, want an error")
+	}
+}
+
+func TestRunRefusesJobAcquisitionWhileNoSessionIsOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(1, testPool("a", 0))
+		h.listen = func(_ string, call int, ctx context.Context, _ listener.Scaler) error {
+			if call == 1 {
+				return errors.New("listener broke")
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		stop := h.start()
+		time.Sleep(500 * time.Millisecond)
+
+		jobAvailable := &scaleset.RunnerScaleSetMessage{JobAvailableMessages: []*scaleset.JobAvailable{{}}}
+		err := h.firstScaler("a").Scale(context.Background(), jobAvailable)
+
+		if err == nil || !strings.Contains(err.Error(), "no message session is open") {
+			t.Errorf("Scale during the restart delay = %v, want a refusal because no session is open", err)
+		}
+		stop()
 	})
 }

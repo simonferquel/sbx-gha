@@ -165,6 +165,7 @@ func (s *supervisor) closeSession() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sessionCloseTimeout)
 	defer cancel()
+	s.jobs.set(nil)
 	if err := s.session.Close(ctx); err != nil {
 		s.logger.Warn("close message session", "error", err)
 	}
