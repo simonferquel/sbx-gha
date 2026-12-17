@@ -98,13 +98,49 @@ arguments, because all of those are readable on the sandbox.
   pass (refused credentials, an answer that cannot be decoded), because the state of the runner is then
   unknown. A streak of failures is logged at its first failure and then every tenth.
 - **Deletion.** Deleting the sandbox succeeds when it does not exist anymore, so it can be repeated.
+- **Finding runners again.** `Existing` lists the runner environments of a pool that an earlier controller
+  left. The service cannot filter sandboxes by name prefix or by label, and its list carries no labels,
+  so the provisioner lists every sandbox of the account, keeps those whose display name is
+  `<pool name>-<8 lowercase hex digits>`, refreshes each of them, and keeps only those that carry both
+  labels, `sbx-gha-pool` equal to the pool name and `sbx-gha-runner` equal to their own display name. The
+  name is only a pre-filter: the account holds sandboxes unrelated to sbx-gha, and nothing else is ever
+  returned, so nothing else is ever deleted. For each sandbox it also looks up the process tagged
+  `sbx-gha-runner` and reports whether it is still running. A sandbox deleted between the listing and
+  its refresh is skipped. When the lookup of one sandbox fails, the others are still returned together
+  with the error, and the failed one is left out, because its state is unknown. The instance of a found
+  runner behaves like a started one, except that its time limit counts from the moment of the
+  adoption, since the start of its job is unknown, and that it never logs the output of the runner
+  process, whose JIT config the provisioner does not have and so cannot redact. A sandbox without a
+  runner process only supports deletion.
 
 ## State
 
 There is no database. State is rebuilt from two sources: GitHub (the scale set and its
-runners) and the list of sandboxes carrying the controller's naming prefix. On start, the
-controller adopts healthy sandboxes and deletes orphans. On shutdown it stops starting runners
-and leaves the sandboxes, the runners and the scale set in place.
+runners) and the sandboxes that carry the controller's labels. On shutdown the controller stops starting
+runners and leaves the sandboxes, the runners and the scale set in place.
+
+**Adoption at start.** For each pool, once its scale set exists and before its first message session
+is opened, the controller finds the runner environments of the pool (see the provisioner's
+listing above) and looks up each one's registration on GitHub by runner name. A runner whose process is
+running and which is registered is adopted: the pool tracks it as an idle runner and watches
+it like one it started, so it counts toward the target and the messages about its jobs apply to it. Adopting it as
+idle is safe even when it is running a job, because removing an idle runner asks GitHub first and GitHub
+refuses while the runner has a job, which marks the runner busy. Any other environment, one whose
+process exited or is missing, or which is not registered, is deleted, and its registration is removed
+when there is one. When the listing or a lookup fails, the pool does not open its session: the attempt is
+retried with the supervisor's backoff, because starting runners before the existing ones are counted would
+start too many. Adoption happens once per controller process.
+
+**Orphan cleanup.** From the first successful adoption, and for as long as the controller runs, every
+5 minutes (the first pass after a random delay of up to 5 minutes, also while the listener is restarting)
+the controller lists the environments of the pool again. An environment that the pool does not track
+and that was created more than 15 minutes ago is an orphan, for example a sandbox whose creation
+response was lost, and is deleted together with its registration. The pool tracks every runner from
+the moment its start is requested, and a start is given 10 minutes, so a younger sandbox may belong to a
+start in flight and is left alone. The registration is removed first: it can no longer be found
+once the sandbox is gone, and GitHub refuses the removal for a runner that has a job, in which case the
+sandbox is kept until a later pass. A sandbox that a runner just left is briefly untracked while it
+is being deleted, so it may be deleted by both; deleting is repeatable.
 
 ## Kits
 
@@ -128,7 +164,7 @@ customization mechanism.
   bounded by a limit shared by all pools.
 - Scaling relies on the job counts reported by GitHub's scale set protocol, so no webhooks
   can be missed.
-- Leak guards: the server-side sandbox timeout, plus reconciliation at start and periodically.
+- Leak guards: the server-side sandbox timeout, plus adoption at start and the periodic orphan cleanup.
 - One active controller per scale set. High availability means restarting fast and
   reconciling; horizontal scale means splitting pools across controller instances.
 
@@ -141,7 +177,8 @@ customization mechanism.
 - The sandbox deadline is not reported back, and process output retention is limited, so
   runner logs are to be streamed out as they are produced. The provisioner only logs the end of
   the output of a runner that failed.
-- Runners left by a previous controller process are not tracked by the next one until adoption lands; see [operations](operations.md#known-limits).
+- Two controllers on the same pool delete each other's runners: the one that does not track a runner
+  treats it as an orphan after 15 minutes.
 - Not in the first version: several controller replicas per pool, macOS and Windows runners,
   shared build caches between runners, a hosted UI.
 - Not yet measured: the time from job queued to runner ready, expected to be dominated by
@@ -156,8 +193,9 @@ customization mechanism.
 | Configuration loading and validation (`sbx-gha config validate`) | done |
 | Sandbox provisioner | done |
 | Scaler (scale set listener and scaling loop) | done |
-| Controller (`sbx-gha run`: one listener per pool, restart with backoff, shutdown) | done; does not adopt runners of a previous process yet, see [operations](operations.md) |
-| Reconciliation and failure handling | not started |
+| Controller (`sbx-gha run`: one listener per pool, restart with backoff, shutdown) | done, including adoption of the runners of a previous process, see [operations](operations.md) |
+| Adoption at start and periodic orphan cleanup | done |
+| Further failure handling | not started |
 | Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; jobs run on it through the end-to-end test (shell steps, `docker run`, `docker build`, `sudo`) |
 | End-to-end test ([development](development.md#end-to-end-test)) | done: a real job, and two at once, on sandbox runners; runs on pull requests that touch the code |
 | Observability | done: logs on stderr in text or JSON, `/healthz`, `/readyz` and Prometheus `/metrics` on an optional address, see [operations](operations.md#http-endpoints) |
