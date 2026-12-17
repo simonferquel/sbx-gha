@@ -1,6 +1,10 @@
 package controller
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/simonferquel/sbx-gha/internal/config"
+)
 
 func TestInstallationIDIgnoresCaseAndTrailingSlash(t *testing.T) {
 	want := installationID("https://github.com/my-org")
@@ -20,5 +24,15 @@ func TestInstallationIDDistinguishesGitHubTargets(t *testing.T) {
 		if installationID(other) == first {
 			t.Errorf("installationID(%q) collides with the first target", other)
 		}
+	}
+}
+
+func TestProvisionerOptionsIdentifyTheGitHubTargetOfTheConfiguration(t *testing.T) {
+	cfg := &config.Config{GitHub: config.GitHub{URL: "https://github.com/my-org/repo-a"}}
+
+	options := provisionerOptions(cfg, nil)
+
+	if options.Installation == "" || options.Installation != installationID(cfg.GitHub.URL) {
+		t.Fatalf("Installation = %q, want %q", options.Installation, installationID(cfg.GitHub.URL))
 	}
 }
