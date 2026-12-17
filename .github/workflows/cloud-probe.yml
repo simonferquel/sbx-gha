@@ -44,38 +44,38 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: "$RUNNER_TEMP/probe" basics
+        run: $RUNNER_TEMP/probe basics
       - name: Phase A - start unattended processes
         if: contains(env.PROBE_PHASES, 'A')
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: "$RUNNER_TEMP/probe" unattended-start
+        run: $RUNNER_TEMP/probe unattended-start
       - name: Phase A - lifecycle and sizes
         if: contains(env.PROBE_PHASES, 'A')
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: "$RUNNER_TEMP/probe" lifecycle
+        run: $RUNNER_TEMP/probe lifecycle
       - name: Phase A - listing
         if: contains(env.PROBE_PHASES, 'A')
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: "$RUNNER_TEMP/probe" listing
+        run: $RUNNER_TEMP/probe listing
       - name: Phase A - unattended check
         if: contains(env.PROBE_PHASES, 'A')
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: "$RUNNER_TEMP/probe" unattended-check
+        run: $RUNNER_TEMP/probe unattended-check
 
       - name: Cleanup probe sandboxes
         if: always()
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: "$RUNNER_TEMP/probe" cleanup
+        run: $RUNNER_TEMP/probe cleanup
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
