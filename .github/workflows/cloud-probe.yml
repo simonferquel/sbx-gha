@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PROBE_PHASES: "B"
+  PROBE_PHASES: "U"
   PROBE_KITS: "longrun ubuntu ubuntu/ubuntu-dockerd dockerd home-file outside-file symlink env install-hook install-hook-net startup-hook net-broad"
   PROBE_OUT: ${{ github.workspace }}/probe/out
 
@@ -46,8 +46,8 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe basics
-      - name: Phase A - start unattended processes
-        if: contains(env.PROBE_PHASES, 'A')
+      - name: Phase U - start unattended processes
+        if: contains(env.PROBE_PHASES, 'U')
         continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -60,15 +60,15 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe lifecycle
-      - name: Phase A - listing
-        if: contains(env.PROBE_PHASES, 'A')
+      - name: Phase U - listing
+        if: contains(env.PROBE_PHASES, 'U')
         continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: $RUNNER_TEMP/probe listing
-      - name: Phase A - unattended check
-        if: contains(env.PROBE_PHASES, 'A')
+      - name: Phase U - unattended check
+        if: contains(env.PROBE_PHASES, 'U')
         continue-on-error: true
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}

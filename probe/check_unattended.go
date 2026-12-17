@@ -66,7 +66,7 @@ func checkUnattendedStart(ctx context.Context, rep *Report) error {
 	}{
 		{"unatt-idle", nil, false},
 		{"unatt-proc", nil, true},
-		{"unatt-proclr", []sandbox.SpecOption{sandbox.WithSpecKit(kitRef("longrun"))}, true},
+		{"unatt-proclr", []sandbox.SpecOption{sandbox.WithSpecKit("oci://docker.io/sbx/shell:latest"), sandbox.WithSpecKit(kitRef("longrun"))}, true},
 	}
 	boxes := map[string]any{}
 	for _, v := range variants {

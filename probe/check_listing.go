@@ -53,6 +53,8 @@ func checkListing(ctx context.Context, rep *Report) error {
 		}
 	}
 	rep.Set("filter_kit_name_mixin", listNames(ctx, c, sandbox.ListSandboxesOptions{KitName: kitName}))
+	rep.Set("filter_kit_name_shell", listNames(ctx, c, sandbox.ListSandboxesOptions{KitName: "shell"}))
+	rep.Set("filter_kit_name_nonexistent", listNames(ctx, c, sandbox.ListSandboxesOptions{KitName: "no-such-kit"}))
 	rep.Set("filter_kit_name_longrun", listNames(ctx, c, sandbox.ListSandboxesOptions{KitName: "longrun"}))
 
 	partials := []map[string]any{}
