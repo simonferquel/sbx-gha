@@ -87,7 +87,7 @@ func kitRunWithMixins(ctx context.Context, c *sandbox.Client, rep *Report, key, 
 	}
 }
 
-var comboWorkloads = []string{"shell", "ubuntu", "ubuntu-p", "ubuntu-dockeropt"}
+var comboWorkloads = []string{"shell", "ubuntu", "ubuntu-p", "ubuntu-dockeropt", "mini", "mini-np"}
 var comboMixins = []string{"longrun", "home-file", "home-file-p", "dockerd-nodeps", "dockerd-opt", "net-broad"}
 
 func checkKitCombos(ctx context.Context, rep *Report) error {
@@ -115,6 +115,22 @@ func checkKitCombos(ctx context.Context, rep *Report) error {
 			}
 			results[w+" + "+m] = entry
 		}
+	}
+	for _, tags := range [][]string{{"longrun", "home-file"}, {"mini", "mini-np"}, {"ubuntu", "ubuntu-p"}} {
+		refs := []sandbox.SpecOption{}
+		for _, t := range tags {
+			refs = append(refs, sandbox.WithSpecKit(kitRef(t)))
+		}
+		if tags[0] == "longrun" {
+			refs = append([]sandbox.SpecOption{sandbox.WithSpecKit(shellRef)}, refs...)
+		}
+		entry := map[string]any{}
+		if comp, err := c.Kits.Resolve(ctx, sandbox.NewSpec(refs...)); err != nil {
+			entry["refused"] = describeErr(err)
+		} else {
+			entry["ok"] = describeComposition(comp)["kits"]
+		}
+		results["multi: "+strings.Join(tags, " + ")] = entry
 	}
 	rep.Set("resolve_matrix", results)
 	return nil

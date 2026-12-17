@@ -30,6 +30,7 @@ func checkRunner(ctx context.Context, rep *Report) error {
 		key  string
 		tags []string
 	}{
+		{"runner_workload_only", []string{"runner-base"}},
 		{"runner_with_dockerd_mixin", []string{"runner-base", "runner-dockerd"}},
 	}
 	for _, v := range variants {

@@ -12,8 +12,10 @@ for spec in "$@"; do
   stem=${spec#*/}
   [ "$stem" = "$spec" ] && stem=$dir
   start=$(date +%s)
+  provenance=mode=min
+  case "$stem" in *-np) provenance=false;; esac
   if docker buildx build --builder kit-builder "$here/$dir" -f "$here/$dir/$stem.yaml" \
-      --platform "$platform" --provenance=mode=min --push \
+      --platform "$platform" --provenance=$provenance --push \
       --metadata-file "/tmp/$stem-metadata.json" -t "$repo:probe-$stem" 2>"/tmp/$stem-build.log"; then
     digest=$(jq -r '."containerimage.digest"' "/tmp/$stem-metadata.json")
     echo "built $stem digest=$digest seconds=$(( $(date +%s) - start ))"
