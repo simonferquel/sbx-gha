@@ -43,6 +43,21 @@ type processOutput struct {
 
 type sandboxAPI interface {
 	Create(ctx context.Context, spec sandboxSpec) (sandboxHandle, error)
+	// List returns every sandbox of the account. The service cannot filter by name prefix or by label,
+	// and the entries carry no labels until they are refreshed.
+	List(ctx context.Context) ([]listedSandbox, error)
+}
+
+// listedSandbox is a sandbox found by List.
+type listedSandbox interface {
+	sandboxHandle
+	DisplayName() string
+	CreatedAt() time.Time
+	// Refresh loads what List leaves out, the labels in particular.
+	Refresh(ctx context.Context) error
+	Labels() map[string]string
+	// FindProcess returns the process started with the tag and whether it is running, or a nil handle when there is none.
+	FindProcess(ctx context.Context, tag string) (process processHandle, running bool, err error)
 }
 
 type sandboxHandle interface {
@@ -121,4 +136,38 @@ func (p sdkProcess) Output(ctx context.Context) (processOutput, error) {
 		result.ExitCode = &read.Exited.ExitCode
 	}
 	return result, err
+}
+
+func (a sdkAPI) List(ctx context.Context) ([]listedSandbox, error) {
+	var listed []listedSandbox
+	for found, err := range a.client.Sandboxes.List(ctx, sandbox.ListSandboxesOptions{}) {
+		if err != nil {
+			return nil, err
+		}
+		listed = append(listed, sdkSandbox{found})
+	}
+	return listed, nil
+}
+
+func (s sdkSandbox) CreatedAt() time.Time { return s.Info().CreatedAt }
+
+func (s sdkSandbox) Labels() map[string]string { return s.Info().Labels }
+
+func (s sdkSandbox) FindProcess(ctx context.Context, tag string) (processHandle, bool, error) {
+	var found *sandbox.Process
+	for candidate, err := range s.Processes(ctx, sandbox.ListProcessesOptions{Tag: tag}) {
+		if err != nil {
+			return nil, false, err
+		}
+		if found == nil || candidate.Status() == sandbox.ProcessStatusRunning {
+			found = candidate
+		}
+		if found.Status() == sandbox.ProcessStatusRunning {
+			break
+		}
+	}
+	if found == nil {
+		return nil, false, nil
+	}
+	return sdkProcess{found}, found.Status() == sandbox.ProcessStatusRunning, nil
 }
