@@ -841,3 +841,18 @@ func TestJobStillRunningDuringRemovalIsReportedToTheInstance(t *testing.T) {
 		}
 	})
 }
+
+func TestFinishedIdleRunnerIsNeverPickedForRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, linuxPool(0, 5))
+		h.mustScale(assigned(3))
+		names := h.started()
+		h.mustScale(jobStarted(names[2]))
+
+		h.mustScale(jobCompleted(names[0], 0))
+
+		if got := h.removed(); !slices.Equal(got, []string{names[1]}) {
+			t.Errorf("removed = %v, want only the idle runner %s, not the finished %s", got, names[1], names[0])
+		}
+	})
+}

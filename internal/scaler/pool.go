@@ -273,7 +273,7 @@ func (p *Pool) removeIdleRunnersLocked(count int) {
 		if count == 0 {
 			return
 		}
-		if r.state != runnerIdle {
+		if r.state != runnerIdle || r.finished {
 			continue
 		}
 		r.state = runnerRemoving
