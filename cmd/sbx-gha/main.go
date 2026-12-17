@@ -39,6 +39,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "sbx-gha %s (commit %s)\n", version, commit)
 		return 0
+	case "config":
+		return runConfig(flags.Args()[1:], stdout, stderr)
 	default:
 		if command != "" {
 			fmt.Fprintf(stderr, "unknown command %q\n\n", command)
@@ -49,5 +51,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, "Usage: sbx-gha <command>\n\nCommands:\n  version  print the version and commit\n")
+	fmt.Fprint(w, "Usage: sbx-gha <command>\n\nCommands:\n  version                          print the version and commit\n  config validate --config <path>  check a configuration file\n")
 }
