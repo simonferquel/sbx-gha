@@ -53,5 +53,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, "Usage: sbx-gha <command>\n\nCommands:\n  version                          print the version and commit\n  config validate --config <path>  check a configuration file\n  run --config <path>              run the controller\n")
+	fmt.Fprint(w, "Usage: sbx-gha <command>\n\nCommands:\n  version                          print the version and commit\n  config validate --config <path>  check a configuration file\n  run --config <path>              run the controller; also --log-format text|json and --log-level debug|info|warn|error\n")
 }
