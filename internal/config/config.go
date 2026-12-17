@@ -60,6 +60,8 @@ type GitHubApp struct {
 type Controller struct {
 	// Bounds the number of sandboxes being created at the same time, across all pools. It must be at least 1.
 	MaxConcurrentCreates int `yaml:"maxConcurrentCreates" doc:"default=10"`
+	// Host and port the controller serves /healthz, /readyz and /metrics on, for example 127.0.0.1:9090 or :9090. When absent, no HTTP server is started. The endpoints use neither TLS nor authentication: bind a loopback address or a private network.
+	ListenAddress string `yaml:"listenAddress"`
 }
 
 // A set of runners built from the same kits. Jobs select it through runs-on.
