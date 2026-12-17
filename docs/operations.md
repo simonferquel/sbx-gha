@@ -68,6 +68,13 @@ closed and created again at each retry; the pool keeps its runners across the re
 A GitHub credential that is wrong or lacks a permission does not stop the controller: the first call
 to GitHub fails and is retried with that delay, with the error in the logs.
 
+## Runner lifetime
+
+The controller stops a hung job by deleting its sandbox once the runner is older than the pool's
+`jobTimeout`, counted from the creation of the sandbox or, when the runner has taken a job, from the
+start of that job. An idle warm runner is replaced after `jobTimeout`. The sandbox's own time limit only
+covers sandboxes that no controller watches.
+
 ## Signals and shutdown
 
 On SIGINT or SIGTERM the controller stops the listeners, gives each pool up to 30 seconds to stop its

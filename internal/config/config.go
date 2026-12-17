@@ -76,7 +76,7 @@ type Pool struct {
 	MinRunners int `yaml:"minRunners" doc:"default=0"`
 	// Largest number of runners the pool can have at the same time. It must be at least 1 and at least minRunners.
 	MaxRunners int `yaml:"maxRunners" doc:"required"`
-	// Longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive.
+	// Longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive. The controller deletes the sandbox of a runner older than this, counted from the creation of the sandbox or, once the runner has taken a job, from the start of the job; an idle warm runner is therefore replaced after it.
 	JobTimeout time.Duration `yaml:"jobTimeout" doc:"default=6h"`
 }
 

@@ -59,7 +59,7 @@ A set of runners built from the same kits. Jobs select it through runs-on.
 | `size` | string | optional | Sandbox size preset: micro, small, medium, large, xl or xxl. When absent, the sandbox service default applies. |
 | `minRunners` | integer | default `0` | Number of runners kept ready when no job is queued. It must be at least 0. |
 | `maxRunners` | integer | required | Largest number of runners the pool can have at the same time. It must be at least 1 and at least minRunners. |
-| `jobTimeout` | duration, for example `2h30m` | default `6h` | Longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive. |
+| `jobTimeout` | duration, for example `2h30m` | default `6h` | Longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive. The controller deletes the sandbox of a runner older than this, counted from the creation of the sandbox or, once the runner has taken a job, from the start of the job; an idle warm runner is therefore replaced after it. |
 
 ## `pools[].kits[]`
 
