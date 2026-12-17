@@ -46,8 +46,9 @@ customization mechanism.
 - The project publishes a base runner workload kit: Ubuntu 24.04, the GitHub Actions
   runner, git and the Docker engine binaries.
 - Light customization uses mixin kits: tools and configuration under `/home/agent`, hooks,
-  network policy. On the cloud sandbox service, the layers of a mixin may hold only regular
-  files under `/home/agent`, without links, so a mixin cannot install system packages.
+  network policy. The Sandboxes API description says the layers of a mixin on the cloud
+  sandbox service may hold only regular files under `/home/agent`, without links, so a mixin
+  is not meant to install system packages; [kits.md](kits.md) records what was observed.
 - Heavy customization means building your own workload kit `FROM` the base image and
   referencing it in the pool.
 
@@ -79,5 +80,5 @@ customization mechanism.
 | Sandbox provisioner | not started |
 | Scaler (scale set listener and scaling loop) | not started |
 | Reconciliation and failure handling | not started |
-| Base runner kit | not started |
+| Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; sandbox creation checked on the cloud service, no job run yet |
 | Observability (logs, metrics, health endpoint) | not started |
