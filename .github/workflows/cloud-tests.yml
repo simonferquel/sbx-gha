@@ -1,0 +1,59 @@
+name: Cloud tests
+
+on:
+  pull_request:
+    paths:
+      - internal/provisioner/**
+      - .github/workflows/cloud-tests.yml
+      - go.mod
+      - go.sum
+
+permissions:
+  contents: read
+
+# A newer push to a pull request supersedes its older run. Runs of different pull requests may overlap:
+# the cleanup step only deletes the sandboxes of its own run, those carrying the label
+# sbx-gha-pool=cloud-test. A cancelled run leaves its sandboxes to their time limit, 10 minutes at most.
+concurrency:
+  group: cloud-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  provisioner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check for credentials
+        id: credentials
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Cloud tests skipped: the repository secrets are not available to this pull request (a fork)."
+          fi
+      - if: steps.credentials.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.credentials.outputs.available == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run the cloud tests
+        if: steps.credentials.outputs.available == 'true'
+        timeout-minutes: 9
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: go test -tags cloud -count=1 -timeout 8m -v -run '^TestCloud(Runner|Wait|Time)' ./internal/provisioner/
+      - name: Delete leftover test sandboxes
+        if: always() && steps.credentials.outputs.available == 'true'
+        timeout-minutes: 3
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: go test -tags cloud -count=1 -timeout 2m -v -run '^TestCloudCleanup$' ./internal/provisioner/
