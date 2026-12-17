@@ -1,0 +1,44 @@
+# AGENTS.md
+
+sbx-gha runs a scalable fleet of ephemeral GitHub Actions self-hosted runners.
+Each runner lives in its own Docker cloud sandbox, runs exactly one job, and is
+then deleted. Runner environments are customized with sandbox kits. It is
+written in Go and ships as a single binary, `sbx-gha`.
+
+The project is at an early stage: the command line skeleton exists, the fleet
+logic does not. [docs/architecture.md](docs/architecture.md) says what is
+planned and what is implemented.
+
+## Documentation map
+
+| Page | What it covers |
+|------|----------------|
+| [docs/architecture.md](docs/architecture.md) | Target architecture: pools, how a job gets a runner, state, kits, known limits, implementation status |
+| [docs/development.md](docs/development.md) | Toolchain, make targets, repository layout, how CI runs |
+
+Read the page that matches your task before changing code.
+
+## Verifying a change
+
+Run `make verify` before pushing. It runs the targets below, which are also what CI runs.
+
+| Target | What it checks |
+|--------|----------------|
+| `make build` | The binary compiles, with version and commit injected |
+| `make vet` | `go vet` finds no suspicious constructs |
+| `make test` | Unit tests pass with the race detector, including the documentation check (broken relative links, pages missing from the map above) |
+| `make lint` | `golangci-lint` reports no issues |
+| `make verify` | All of the above |
+
+## Rules
+
+- A change in behaviour, configuration or architecture updates the matching
+  page under `docs/` in the same pull request. A new page is added to the
+  documentation map above.
+- Pull requests are small and additive.
+- A pull request description stands on its own: what changed and why, how it
+  was verified, and what is not covered.
+- Never log secrets: GitHub just-in-time runner configs, tokens and private
+  keys must not appear in logs, errors or sandbox arguments.
+- Keep code self-explanatory; add a comment only for something the code cannot
+  say, such as the reason for a workaround.
