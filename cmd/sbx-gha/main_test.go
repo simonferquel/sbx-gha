@@ -67,3 +67,33 @@ func TestRunHelpPrintsUsageAndSucceeds(t *testing.T) {
 		t.Errorf("stderr %q does not contain the usage", stderr)
 	}
 }
+
+func TestRunVersionRejectsExtraArguments(t *testing.T) {
+	code, stdout, stderr := runCommand(t, "version", "extra")
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	for _, want := range []string{"version takes no arguments", "Usage:"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q does not contain %q", stderr, want)
+		}
+	}
+}
+
+func TestRunUnknownFlagFailsWithUsage(t *testing.T) {
+	code, stdout, stderr := runCommand(t, "-bogus", "version")
+
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want empty", stdout)
+	}
+	if !strings.Contains(stderr, "-bogus") {
+		t.Errorf("stderr %q does not mention the flag", stderr)
+	}
+}

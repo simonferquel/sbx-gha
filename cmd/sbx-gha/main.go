@@ -33,14 +33,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	switch command := flags.Arg(0); command {
 	case "version":
+		if flags.NArg() > 1 {
+			fmt.Fprintf(stderr, "version takes no arguments, got %q\n\n", flags.Args()[1:])
+			break
+		}
 		fmt.Fprintf(stdout, "sbx-gha %s (commit %s)\n", version, commit)
 		return 0
-	case "":
-		printUsage(stderr)
 	default:
-		fmt.Fprintf(stderr, "unknown command %q\n\n", command)
-		printUsage(stderr)
+		if command != "" {
+			fmt.Fprintf(stderr, "unknown command %q\n\n", command)
+		}
 	}
+	printUsage(stderr)
 	return 2
 }
 

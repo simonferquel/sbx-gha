@@ -25,6 +25,8 @@ The targets and what each one checks are listed in [AGENTS.md](../AGENTS.md#veri
 | `.github/workflows/ci.yml` | The CI workflow |
 | `.golangci.yml` | Linter configuration |
 
+The documentation check run by `make test` understands inline Markdown links only (link text in square brackets followed by the target in parentheses), not reference-style links.
+
 ## Version information
 
 `make build` writes `bin/sbx-gha` and injects `main.version` and `main.commit` with

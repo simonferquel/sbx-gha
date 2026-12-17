@@ -17,6 +17,6 @@ table in the architecture page.
 - [docs/development.md](docs/development.md): building, testing and contributing
 - [AGENTS.md](AGENTS.md): entry point for contributors, human or agent
 
-## Licence
+## License
 
 Apache License 2.0, see [LICENSE](LICENSE).

@@ -26,7 +26,7 @@ Run `make verify` before pushing. It runs the targets below, which are also what
 |--------|----------------|
 | `make build` | The binary compiles, with version and commit injected |
 | `make vet` | `go vet` finds no suspicious constructs |
-| `make test` | Unit tests pass with the race detector, including the documentation check (broken relative links, pages missing from the map above) |
+| `make test` | Unit tests pass with the race detector, including the documentation check (broken relative links, pages missing from the map above, map entries pointing to a missing page) |
 | `make lint` | `golangci-lint` reports no issues |
 | `make verify` | All of the above |
 

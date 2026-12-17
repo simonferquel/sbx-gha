@@ -21,6 +21,8 @@ const (
 	fenceMarker = "```"
 )
 
+var skippedDirectories = map[string]bool{".git": true, "testdata": true, "vendor": true}
+
 var (
 	inlineLink = regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 	urlScheme  = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
@@ -52,15 +54,15 @@ func Check(root string) ([]Problem, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if entry.IsDir() {
-			if entry.Name() == ".git" {
+			if skippedDirectories[entry.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if strings.HasPrefix(rel, docsDir+"/") {
-			docPages = append(docPages, rel)
-		}
 		if strings.HasSuffix(rel, ".md") {
+			if strings.HasPrefix(rel, docsDir+"/") {
+				docPages = append(docPages, rel)
+			}
 			linkProblems, err := checkLinks(root, rel)
 			if err != nil {
 				return err
@@ -92,6 +94,10 @@ func checkLinks(root, file string) ([]Problem, error) {
 	for _, target := range linkTargets(string(content)) {
 		resolved := resolveLink(file, target)
 		if resolved == "" {
+			continue
+		}
+		if escapesRoot(resolved) {
+			problems = append(problems, Problem{file, fmt.Sprintf("link %q points outside the repository", target)})
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolved))); err != nil {
@@ -136,6 +142,10 @@ func resolveLink(file, target string) string {
 	return path.Join(path.Dir(file), target)
 }
 
+func escapesRoot(rootRelative string) bool {
+	return rootRelative == ".." || strings.HasPrefix(rootRelative, "../")
+}
+
 func checkMap(root string, docPages []string) ([]Problem, error) {
 	content, err := os.ReadFile(filepath.Join(root, agentsFile))
 	if os.IsNotExist(err) {
@@ -164,6 +174,10 @@ func checkMap(root string, docPages []string) ([]Problem, error) {
 		}
 	}
 	for page := range listed {
+		if escapesRoot(page) {
+			problems = append(problems, Problem{agentsFile, fmt.Sprintf("documentation map lists %q, which is outside the repository", page)})
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(page))); err != nil {
 			problems = append(problems, Problem{agentsFile, fmt.Sprintf("documentation map lists %q, which does not exist", page)})
 		}

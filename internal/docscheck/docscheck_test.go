@@ -12,6 +12,12 @@ const agentsWithMap = "# Agents\n\n## Documentation map\n\n| Page | About |\n|--
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
+	writeFiles(t, root, files)
+	return root
+}
+
+func writeFiles(t *testing.T, root string, files map[string]string) {
+	t.Helper()
 	for name, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -21,7 +27,6 @@ func writeTree(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	return root
 }
 
 func problemMessages(t *testing.T, root string) []string {
@@ -147,19 +152,64 @@ func TestCheckReportsMissingDocumentationMapSection(t *testing.T) {
 		"docs/a.md": "ok\n",
 	})
 
-	requireProblem(t, problemMessages(t, root), "AGENTS.md", "Documentation map")
+	requireProblem(t, problemMessages(t, root), "AGENTS.md", `section "## Documentation map" is missing`)
 }
 
-func TestCheckSkipsGitDirectory(t *testing.T) {
+func TestCheckSkipsGitTestdataAndVendorDirectories(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"AGENTS.md":         agentsWithMap,
-		"docs/a.md":         "ok\n",
-		".git/notes/bad.md": "[broken](nothing.md)\n",
+		"AGENTS.md":                  agentsWithMap,
+		"docs/a.md":                  "ok\n",
+		".git/notes/bad.md":          "[broken](nothing.md)\n",
+		"internal/x/testdata/bad.md": "[broken](nothing.md)\n",
+		"vendor/lib/bad.md":          "[broken](nothing.md)\n",
 	})
 
 	if messages := problemMessages(t, root); len(messages) != 0 {
 		t.Errorf("unexpected problems: %q", messages)
 	}
+}
+
+func TestCheckDoesNotRequireNonMarkdownFilesInDocsToBeListed(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"AGENTS.md":           agentsWithMap,
+		"docs/a.md":           "ok\n",
+		"docs/diagram.png":    "binary",
+		"docs/assets/data.js": "x",
+	})
+
+	if messages := problemMessages(t, root); len(messages) != 0 {
+		t.Errorf("unexpected problems: %q", messages)
+	}
+}
+
+func TestCheckReportsLinksOutsideTheRepository(t *testing.T) {
+	for _, target := range []string{"../../outside.md", "/../outside.md"} {
+		t.Run(target, func(t *testing.T) {
+			parent := t.TempDir()
+			writeFiles(t, parent, map[string]string{
+				"outside.md":     "exists, but outside the repository\n",
+				"repo/AGENTS.md": agentsWithMap,
+				"repo/docs/a.md": "See [outside](" + target + ").\n",
+			})
+
+			messages := problemMessages(t, filepath.Join(parent, "repo"))
+
+			if len(messages) != 1 {
+				t.Fatalf("problems = %q, want exactly one", messages)
+			}
+			requireProblem(t, messages, "docs/a.md", target, "outside the repository")
+		})
+	}
+}
+
+func TestCheckReportsDocumentationMapEntriesOutsideTheRepository(t *testing.T) {
+	parent := t.TempDir()
+	writeFiles(t, parent, map[string]string{
+		"outside.md":     "exists, but outside the repository\n",
+		"repo/AGENTS.md": "## Documentation map\n\n[x](../outside.md)\n",
+	})
+
+	requireProblem(t, problemMessages(t, filepath.Join(parent, "repo")), "AGENTS.md", `lists "../outside.md"`, "outside the repository")
 }
 
 func TestRepositoryDocumentation(t *testing.T) {
