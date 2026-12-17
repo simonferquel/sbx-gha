@@ -5,11 +5,14 @@ on:
     paths:
       - internal/provisioner/**
       - .github/workflows/cloud-tests.yml
+      - go.mod
+      - go.sum
 
 permissions:
   contents: read
 
-# One run at a time: the cleanup step deletes every sandbox named sbx-gha-test-*.
+# One run at a time. The cleanup step deletes only the sandboxes of its own run that carry the label
+# sbx-gha-pool=cloud-test; those of other runs expire by their own time limit.
 concurrency:
   group: cloud-tests
   cancel-in-progress: false
@@ -32,6 +35,8 @@ jobs:
           fi
       - if: steps.credentials.outputs.available == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - if: steps.credentials.outputs.available == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -39,13 +44,15 @@ jobs:
           cache: false
       - name: Run the cloud tests
         if: steps.credentials.outputs.available == 'true'
+        timeout-minutes: 9
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: go test -tags cloud -count=1 -timeout 12m -v -run '^TestCloud(Runner|Wait|Time)' ./internal/provisioner/
+        run: go test -tags cloud -count=1 -timeout 8m -v -run '^TestCloud(Runner|Wait|Time)' ./internal/provisioner/
       - name: Delete leftover test sandboxes
         if: always() && steps.credentials.outputs.available == 'true'
+        timeout-minutes: 3
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: go test -tags cloud -count=1 -timeout 5m -v -run '^TestCloudCleanup$' ./internal/provisioner/
+        run: go test -tags cloud -count=1 -timeout 2m -v -run '^TestCloudCleanup$' ./internal/provisioner/

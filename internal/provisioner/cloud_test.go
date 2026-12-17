@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,10 +23,11 @@ import (
 )
 
 // These tests run against the real sandbox service with the account of DOCKERHUB_USERNAME and
-// DOCKERHUB_TOKEN. They only create, and only delete, sandboxes whose display name starts with
-// testSandboxPrefix.
+// DOCKERHUB_TOKEN, which has many other sandboxes. They only create, and only delete, sandboxes whose
+// display name starts with testSandboxPrefix and whose pool label is testPoolName.
 const (
 	testSandboxPrefix = "sbx-gha-test-"
+	testPoolName      = "cloud-test"
 	shellKit          = "docker.io/sbx/shell:latest"
 	longRunner        = "sleep 600"
 )
@@ -43,11 +45,34 @@ func cloudClient(t *testing.T) *sandbox.Client {
 	return client
 }
 
-func runLabel() string {
+var runLabel = sync.OnceValue(func() string {
 	if id := os.Getenv("GITHUB_RUN_ID"); id != "" {
 		return id + "-" + os.Getenv("GITHUB_RUN_ATTEMPT")
 	}
 	return fmt.Sprintf("local-%d", time.Now().Unix())
+})
+
+// sweptPrefix is the display name prefix of the sandboxes a cleanup may delete: those of the CI run
+// that executes it, and anywhere else those of any test run.
+func sweptPrefix() string {
+	if os.Getenv("GITHUB_RUN_ID") != "" {
+		return testSandboxPrefix + runLabel() + "-"
+	}
+	return testSandboxPrefix
+}
+
+// deleteIfTestSandbox deletes the sandbox only when it is the creation of a cloud test: the display
+// name is checked by the caller, and the labels, which a listing does not return, are read here.
+func deleteIfTestSandbox(ctx context.Context, found *sandbox.Sandbox) error {
+	if err := found.Refresh(ctx); errors.Is(err, sandbox.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if found.Info().Labels["sbx-gha-pool"] != testPoolName {
+		return fmt.Errorf("sandbox %s does not carry the label sbx-gha-pool=%s, it is not deleted", found.DisplayName(), testPoolName)
+	}
+	return found.Delete(ctx)
 }
 
 func fakeJITConfig(t *testing.T) string {
@@ -67,7 +92,7 @@ func deleteByName(ctx context.Context, client *sandbox.Client, name string) erro
 	if err != nil {
 		return err
 	}
-	return found.Delete(ctx)
+	return deleteIfTestSandbox(ctx, found)
 }
 
 type testWriter struct{ t *testing.T }
@@ -105,7 +130,7 @@ func newCloudCase(t *testing.T, caseName string, jobTimeout time.Duration, runne
 	c.request = scaler.StartRequest{
 		Name:      c.name,
 		JITConfig: c.jit,
-		Pool:      config.Pool{Name: "cloud-test", Kits: []config.Kit{{Ref: shellKit}}, Size: "micro", JobTimeout: jobTimeout},
+		Pool:      config.Pool{Name: testPoolName, Kits: []config.Kit{{Ref: shellKit}}, Size: "micro", JobTimeout: jobTimeout},
 	}
 	return c
 }
@@ -155,7 +180,7 @@ func TestCloudRunnerLifecycle(t *testing.T) {
 	if info.DisplayName != c.name {
 		t.Errorf("display name = %q, want %q", info.DisplayName, c.name)
 	}
-	if info.Labels["sbx-gha-pool"] != "cloud-test" || info.Labels["sbx-gha-runner"] != c.name {
+	if info.Labels["sbx-gha-pool"] != testPoolName || info.Labels["sbx-gha-runner"] != c.name {
 		t.Errorf("labels = %v", info.Labels)
 	}
 	if info.OnTimeout != sandbox.OnTimeoutDelete {
@@ -256,24 +281,25 @@ func TestCloudTimeLimitRestartsWhenTheJobStartsAndDeletesTheSandbox(t *testing.T
 	}
 }
 
-// TestCloudCleanup deletes every sandbox left by the tests above. The workflow runs it last.
+// TestCloudCleanup deletes the sandboxes left by the tests above. The workflow runs it last. Leftovers of
+// other runs are deleted by their own time limit.
 func TestCloudCleanup(t *testing.T) {
 	client := cloudClient(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	var leftovers []*sandbox.Sandbox
+	var candidates []*sandbox.Sandbox
 	for found, err := range client.Sandboxes.List(ctx, sandbox.ListSandboxesOptions{}) {
 		if err != nil {
 			t.Fatalf("listing sandboxes: %v", err)
 		}
-		if strings.HasPrefix(found.DisplayName(), testSandboxPrefix) {
-			leftovers = append(leftovers, found)
+		if strings.HasPrefix(found.DisplayName(), sweptPrefix()) {
+			candidates = append(candidates, found)
 		}
 	}
-	for _, leftover := range leftovers {
-		t.Logf("deleting leftover sandbox %s", leftover.DisplayName())
-		if err := leftover.Delete(ctx); err != nil {
-			t.Errorf("deleting %s: %v", leftover.DisplayName(), err)
+	for _, candidate := range candidates {
+		t.Logf("deleting leftover sandbox %s", candidate.DisplayName())
+		if err := deleteIfTestSandbox(ctx, candidate); err != nil {
+			t.Errorf("deleting %s: %v", candidate.DisplayName(), err)
 		}
 	}
 }

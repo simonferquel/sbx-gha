@@ -78,9 +78,10 @@ go test -tags cloud -count=1 -v ./internal/provisioner/
 The tests create micro sandboxes with a time limit of at most 5 minutes, named `sbx-gha-test-<run>-<case>`, and delete them when they
 end. They cover the whole life of a runner (labels, JIT config reaching the process, time limit restart, wait, deletion), the end of a
 wait when the sandbox is deleted, and the deletion of a sandbox whose time limit expired.
-`TestCloudCleanup` deletes every sandbox of the account whose name starts with `sbx-gha-test-`, and no other.
+The account has other sandboxes, which the tests never touch: a sandbox is deleted only when its display name starts with `sbx-gha-test-` and its label `sbx-gha-pool` is `cloud-test`.
+`TestCloudCleanup` deletes the leftovers of the current run (in CI, the names starting with `sbx-gha-test-<run id>-`; locally, any test run) under the same two conditions. The leftovers of other runs expire by their own time limit.
 Lint and vet skip tagged files unless given the tag: use `go vet -tags cloud` and `golangci-lint run --build-tags cloud`.
 
-`.github/workflows/cloud-tests.yml` runs them on pull requests that change `internal/provisioner/` or the workflow itself, with the
+`.github/workflows/cloud-tests.yml` runs them on pull requests that change `internal/provisioner/`, `go.mod`, `go.sum` or the workflow itself, with the
 repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, one run at a time, and finishes with `TestCloudCleanup`. A pull request from
 a fork has no access to the secrets: the workflow then skips the tests and says so in a notice.
