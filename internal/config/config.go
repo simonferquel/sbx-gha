@@ -24,65 +24,65 @@ const (
 // github.com/docker/sandbox-sdk (go/spec.go).
 var sandboxSizes = []string{"micro", "small", "medium", "large", "xl", "xxl"}
 
-// Config is the whole configuration file.
+// The whole configuration file.
 type Config struct {
-	// GitHub says where the runners register and how the controller authenticates.
+	// Where the runners register and how the controller authenticates.
 	GitHub GitHub `yaml:"github" doc:"required"`
-	// Controller tunes the controller process.
+	// Settings of the controller process.
 	Controller Controller `yaml:"controller"`
-	// Pools declares the runner pools. At least one is required.
+	// The runner pools. At least one is required.
 	Pools []Pool `yaml:"pools" doc:"required"`
 }
 
-// GitHub identifies the GitHub account the runners serve.
+// The GitHub account the runners serve.
 type GitHub struct {
-	// URL is the organization, repository or enterprise URL, for example https://github.com/my-org.
+	// Organization, repository or enterprise URL, for example https://github.com/my-org.
 	// It must be an absolute https URL with a path.
 	URL string `yaml:"url" doc:"required"`
-	// App authenticates as a GitHub App. When absent, a personal access token is used, which is meant for development.
+	// Authenticates as a GitHub App. When absent, a personal access token is used, which is meant for development.
 	App *GitHubApp `yaml:"app"`
 }
 
-// GitHubApp holds the identity of the GitHub App installation. It contains no secret: only the path of the private key file.
+// The identity of the GitHub App installation. It contains no secret: only the path of the private key file.
 type GitHubApp struct {
-	// ClientID is the client ID of the GitHub App.
+	// Client ID of the GitHub App.
 	ClientID string `yaml:"clientID" doc:"required"`
-	// InstallationID is the ID of the installation of the App on the account named by the URL.
+	// ID of the installation of the App on the account named by the URL.
 	InstallationID int64 `yaml:"installationID" doc:"required"`
-	// PrivateKeyFile is the path of the PEM file holding the App private key. The file is not read when the configuration is validated.
+	// Path of the PEM file holding the App private key. The file is not read when the configuration is validated.
 	PrivateKeyFile string `yaml:"privateKeyFile" doc:"required"`
 }
 
-// Controller holds settings of the controller process.
+// Settings of the controller process.
 type Controller struct {
-	// MaxConcurrentCreates bounds the number of sandboxes being created at the same time, across all pools. It must be at least 1.
+	// Bounds the number of sandboxes being created at the same time, across all pools. It must be at least 1.
 	MaxConcurrentCreates int `yaml:"maxConcurrentCreates" doc:"default=10"`
 }
 
-// Pool is a set of runners built from the same kits. Jobs select it through runs-on.
+// A set of runners built from the same kits. Jobs select it through runs-on.
 type Pool struct {
-	// Name identifies the pool and is the name to use in runs-on. It must be unique and contain no whitespace.
+	// Identifies the pool and is the name to use in runs-on. It must be unique and contain no whitespace.
 	Name string `yaml:"name" doc:"required"`
-	// Labels are extra labels carried by the runners of the pool. They must not be empty or contain whitespace.
+	// Extra labels carried by the runners of the pool. They must not be empty or contain whitespace.
 	Labels []string `yaml:"labels"`
-	// Kits are the sandbox kits installed in each runner sandbox, from 1 to 16, with distinct references.
+	// Sandbox kits installed in each runner sandbox, from 1 to 16, with distinct references.
 	Kits []Kit `yaml:"kits" doc:"required"`
-	// Size is the sandbox size preset: micro, small, medium, large, xl or xxl. When absent, the sandbox service default applies.
+	// Sandbox size preset: micro, small, medium, large, xl or xxl. When absent, the sandbox service default applies.
 	Size string `yaml:"size"`
-	// MinRunners is the number of runners kept ready when no job is queued. It must be at least 0.
+	// Number of runners kept ready when no job is queued. It must be at least 0.
 	MinRunners int `yaml:"minRunners" doc:"default=0"`
-	// MaxRunners is the largest number of runners the pool can have at the same time. It must be at least 1 and at least minRunners.
+	// Largest number of runners the pool can have at the same time. It must be at least 1 and at least minRunners.
 	MaxRunners int `yaml:"maxRunners" doc:"required"`
-	// JobTimeout is the longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive.
+	// Longest a runner may live to run its job, in Go duration syntax such as 90m or 2h. It must be positive.
 	JobTimeout time.Duration `yaml:"jobTimeout" doc:"default=6h"`
 }
 
-// Kit is a sandbox kit to install. It is written either as a reference alone
+// A sandbox kit to install. It is written either as a reference alone
 // (docker.io/my-org/toolchain:1.27) or as a mapping with the reference and its arguments.
 type Kit struct {
-	// Ref is the OCI reference of the kit.
+	// OCI reference of the kit.
 	Ref string `yaml:"ref" doc:"required"`
-	// Args are the arguments passed to the kit, by name.
+	// Arguments passed to the kit, by name.
 	Args map[string]string `yaml:"args"`
 }
 

@@ -15,11 +15,17 @@
 The targets and what each one checks are listed in [AGENTS.md](../AGENTS.md#verifying-a-change).
 `make verify` runs all of them and is the command to run before pushing.
 
+`make docs` is the one target that writes files: it regenerates [docs/configuration.md](configuration.md) from the doc comments and tags of `internal/config/config.go`.
+Run it after changing a configuration field or its comment, and commit the result. `make test` fails when the committed page differs from the generated one.
+
 ## Repository layout
 
 | Path | Contents |
 |------|----------|
 | `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
+| `internal/config/` | Configuration types, loading and validation |
+| `internal/configdoc/` | The generator of `docs/configuration.md`, run by `make docs`, with its drift test |
+| `examples/` | Example configuration, loaded by a test |
 | `internal/docscheck/` | The documentation check run by `go test`: relative links resolve and `docs/` matches the map in `AGENTS.md` |
 | `docs/` | Documentation, indexed by the map in `AGENTS.md` |
 | `.github/workflows/ci.yml` | The CI workflow |

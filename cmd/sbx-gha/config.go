@@ -33,7 +33,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if _, err := config.Load(*path); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s: configuration is valid\n", *path)
