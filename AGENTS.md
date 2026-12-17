@@ -14,6 +14,7 @@ planned and what is implemented.
 | Page | What it covers |
 |------|----------------|
 | [docs/architecture.md](docs/architecture.md) | Target architecture: pools, how a job gets a runner, state, kits, known limits, implementation status |
+| [docs/configuration.md](docs/configuration.md) | Reference of the configuration file, generated from the Go types; `sbx-gha config validate` checks a file |
 | [docs/kits.md](docs/kits.md) | The base runner kit: contents, contract with the controller, customizing a pool, what was checked on a cloud sandbox, building and publishing |
 | [docs/development.md](docs/development.md) | Toolchain, make targets, repository layout, how CI runs |
 
@@ -29,7 +30,8 @@ Run `make verify` before pushing. It runs the targets below, which are also what
 | `make vet` | `go vet` finds no suspicious constructs |
 | `make test` | Unit tests pass with the race detector, including the documentation check (broken relative links, pages missing from the map above, map entries pointing to a missing page) |
 | `make lint` | `golangci-lint` reports no issues |
-| `make verify` | All of the above |
+| `make verify` | `build`, `vet`, `test` and `lint` |
+| `make docs` | Regenerates `docs/configuration.md` from the configuration types; run it after changing a field or its comment, `make test` fails while the page is stale |
 
 ## Rules
 

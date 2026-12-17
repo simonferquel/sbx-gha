@@ -3,7 +3,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 .DEFAULT_GOAL := verify
-.PHONY: build vet test lint verify kit-builder kits kits-validate kits-smoke
+.PHONY: build vet test lint docs verify kit-builder kits kits-validate kits-smoke
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/sbx-gha ./cmd/sbx-gha
@@ -16,6 +16,9 @@ test:
 
 lint:
 	golangci-lint run
+
+docs:
+	go run ./internal/configdoc
 
 verify: build vet test lint
 

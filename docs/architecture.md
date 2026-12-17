@@ -76,7 +76,7 @@ customization mechanism.
 | Component | Status |
 |-----------|--------|
 | Command line skeleton (`sbx-gha version`) | done |
-| Configuration loading and validation | not started |
+| Configuration loading and validation (`sbx-gha config validate`) | done |
 | Sandbox provisioner | not started |
 | Scaler (scale set listener and scaling loop) | not started |
 | Reconciliation and failure handling | not started |
