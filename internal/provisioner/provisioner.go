@@ -20,8 +20,11 @@ const (
 	defaultRunnerCommand = "/home/agent/actions-runner/run.sh"
 	defaultRunnerDir     = "/home/agent/actions-runner"
 
-	// Each waiting runner costs one request per interval, 6 per minute at the default, so the 2500
-	// requests per minute allowed per account leave room for about 400 runners besides creations.
+	// The 2500 requests per minute allowed per account are shared by three costs. A waiting runner
+	// costs one request per interval: 6 per minute at the default. Creating a sandbox polls its
+	// operation every poll interval of the SDK client (1 second by default) for the 5 seconds or so
+	// of the creation, so 10 creations in parallel cost about 600 requests per minute. Deleting
+	// polls the same way for about a second.
 	defaultWaitInterval = 10 * time.Second
 
 	jitConfigVariable = "ACTIONS_RUNNER_INPUT_JITCONFIG"
@@ -56,7 +59,10 @@ type Provisioner struct {
 
 var _ scaler.Provisioner = (*Provisioner)(nil)
 
-// New returns a Provisioner creating its sandboxes through client.
+// New returns a Provisioner creating its sandboxes through client. The SDK waits for the creation and
+// the deletion of a sandbox by polling at the poll interval of the client, 1 second by default: the
+// caller should build the client with a longer one (sandbox.WithClientPollInterval) to spare the
+// request budget of the account.
 func New(client *sandbox.Client, opts Options) *Provisioner {
 	return newProvisioner(sdkAPI{client}, opts)
 }
@@ -97,7 +103,7 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 		Tag:  runnerProcessTag,
 	})
 	if err != nil {
-		p.discard(created, redact, logger)
+		p.discard(ctx, created, redact, logger)
 		return nil, fmt.Errorf("start runner process in sandbox %s: %s", created.ID(), redact.describeWithoutMessage(err))
 	}
 	logger.Info("runner started")
@@ -112,10 +118,10 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 	}, nil
 }
 
-func (p *Provisioner) discard(created sandboxHandle, redact redactor, logger *slog.Logger) {
-	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+func (p *Provisioner) discard(ctx context.Context, created sandboxHandle, redact redactor, logger *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	if err := created.Delete(ctx); err != nil && !isGone(err) {
+	if err := created.Delete(ctx); err != nil && !isMissing(err) {
 		logger.Warn("delete sandbox after a failed runner start", "error", redact.describe(err))
 	}
 }
@@ -159,7 +165,7 @@ func idempotencyKeyFor(runnerName string) string {
 	return idempotencyKeyPrefix + hex.EncodeToString(sum[:])
 }
 
-func isGone(err error) bool {
+func isMissing(err error) bool {
 	return errors.Is(err, sandbox.ErrNotFound) || errors.Is(err, sandbox.ErrGone)
 }
 

@@ -12,6 +12,11 @@ import (
 const (
 	tailLines = 20
 	tailBytes = 4 << 10
+
+	maxPermanentErrors = 5
+	logEveryNthFailure = 10
+	renewBackoffStart  = time.Second
+	renewBackoffMax    = 30 * time.Second
 )
 
 type instance struct {
@@ -32,24 +37,42 @@ func jitterWithin(fraction float64) func(time.Duration) time.Duration {
 	}
 }
 
-// Wait implements scaler.Instance. It checks the process every interval and retries any error that
-// does not mean that the sandbox or the process is gone.
+// Wait implements scaler.Instance. It checks the process every interval. Transient errors are retried
+// without limit; an error that is not expected to pass ends the wait after maxPermanentErrors in a row,
+// because the state of the runner can then not be known.
 func (i *instance) Wait(ctx context.Context) error {
+	var failures, permanent int
 	for {
 		if err := sleep(ctx, i.jitter(i.interval)); err != nil {
 			return err
 		}
 		state, err := i.process.Poll(ctx)
-		switch {
-		case ctx.Err() != nil:
+		if ctx.Err() != nil {
 			return ctx.Err()
-		case err != nil && isGone(err):
+		}
+		if err == nil {
+			failures, permanent = 0, 0
+			if state.Exited {
+				i.reportExit(ctx, state.ExitCode)
+				return nil
+			}
+			continue
+		}
+		failures++
+		switch classify(err) {
+		case goneError:
 			return fmt.Errorf("sandbox %s is gone: %s", i.sandboxID(), i.redact.describe(err))
-		case err != nil:
-			i.logger.Warn("checking the runner process failed, retrying", "error", i.redact.describe(err))
-		case state.Exited:
-			i.reportExit(ctx, state.ExitCode)
-			return nil
+		case permanentError:
+			permanent++
+			if permanent >= maxPermanentErrors {
+				return fmt.Errorf("the state of the runner in sandbox %s cannot be known: %d checks in a row failed, the last with: %s",
+					i.sandboxID(), permanent, i.redact.describe(err))
+			}
+		default:
+			permanent = 0
+		}
+		if failures%logEveryNthFailure == 1 {
+			i.logger.Warn("checking the runner process failed, retrying", "consecutive_failures", failures, "error", i.redact.describe(err))
 		}
 	}
 }
@@ -79,17 +102,32 @@ func (i *instance) reportExit(ctx context.Context, code *int) {
 }
 
 // JobStarted implements scaler.Instance by restarting the time limit of the sandbox, which counts
-// from its creation otherwise.
+// from its creation otherwise. A request lost to a transient error would let the sandbox be deleted in
+// the middle of the job, so those are retried until the context ends.
 func (i *instance) JobStarted(ctx context.Context) error {
-	if err := i.sandbox.RenewTimeout(ctx, i.jobTimeout); err != nil {
-		return fmt.Errorf("restart the time limit of sandbox %s: %s", i.sandboxID(), i.redact.describe(err))
+	backoff := renewBackoffStart
+	for {
+		err := i.sandbox.RenewTimeout(ctx, i.jobTimeout)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if classify(err) != transientError {
+			return fmt.Errorf("restart the time limit of sandbox %s: %s", i.sandboxID(), i.redact.describe(err))
+		}
+		i.logger.Warn("restarting the time limit failed, retrying", "retry_in", backoff, "error", i.redact.describe(err))
+		if err := sleep(ctx, backoff); err != nil {
+			return err
+		}
+		backoff = min(2*backoff, renewBackoffMax)
 	}
-	return nil
 }
 
 // Delete implements scaler.Instance. A sandbox that no longer exists is deleted.
 func (i *instance) Delete(ctx context.Context) error {
-	if err := i.sandbox.Delete(ctx); err != nil && !isGone(err) {
+	if err := i.sandbox.Delete(ctx); err != nil && !isMissing(err) {
 		return fmt.Errorf("delete sandbox %s: %s", i.sandboxID(), i.redact.describe(err))
 	}
 	return nil

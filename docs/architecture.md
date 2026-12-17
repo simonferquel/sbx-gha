@@ -65,7 +65,9 @@ arguments, because all of those are readable on the sandbox.
   marks as default are not bound to the sandbox, because it runs workflow code.
 - **Time limit.** The sandbox has a time limit equal to the pool's `jobTimeout`, with the action
   delete when it expires. When the runner takes a job, `JobStarted` restarts the limit to the full
-  `jobTimeout` from that moment. The service does not report the deadline back.
+  `jobTimeout` from that moment, and retries temporary errors (1 second, doubling to 30 seconds) until its
+  context ends, because a lost request would let the sandbox be deleted in the middle of the job. The
+  service does not report the deadline back.
 - **Runner process.** The runner command (by default `/home/agent/actions-runner/run.sh` in
   `/home/agent/actions-runner`) is started as a process in the sandbox, tagged `sbx-gha-runner`, with
   the JIT config in the variable `ACTIONS_RUNNER_INPUT_JITCONFIG` of that process only. It is not in
@@ -73,12 +75,18 @@ arguments, because all of those are readable on the sandbox.
   `[REDACTED]` in the provisioner's logs and errors, and the API error messages of a refused process
   start are dropped. When the process cannot be started the sandbox is deleted.
 - **Watching.** The process is checked every 10 seconds, with a random spread of 20%, which is
-  6 requests per minute per runner: about 400 waiting runners use the 2500 requests per minute that
-  the service allows per account, which is why the polling of the SDK (every second) is not used.
-  Errors that are not a missing sandbox or process, such as network failures or rate limiting, are
-  retried at the same pace without end. The wait ends with success when the process exits, and
-  logs the exit code, plus the last lines of the output when it is not zero. It ends with an error
-  when the sandbox or the process is gone, which happens when the time limit deleted the sandbox.
+  6 requests per minute per runner, instead of the polling of the SDK (every second). The
+  service allows 2500 requests per minute per account, and waiting is not the only cost: the SDK
+  waits for the creation of a sandbox (about 5 seconds) and for its deletion (about 1 second) by
+  polling an operation at the poll interval of its client, 1 second by default, so 10 creations in
+  parallel cost about 600 requests per minute. The program that builds the client is expected to set a
+  longer poll interval. Errors that are temporary (network failures, rate limiting, errors of the
+  service) are retried at the same pace without end. The wait ends with success when the process exits,
+  and logs the exit code, plus the last lines of the output when it is not zero. It ends with an error
+  when the sandbox or the process is gone, or the sandbox is not running (the time limit deleted it, or it
+  is being deleted), and after 5 checks in a row that failed with an error that is not expected to
+  pass (refused credentials, an answer that cannot be decoded), because the state of the runner is then
+  unknown. A streak of failures is logged at its first failure and then every tenth.
 - **Deletion.** Deleting the sandbox succeeds when it does not exist anymore, so it can be repeated.
 
 ## State

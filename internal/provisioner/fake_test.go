@@ -3,7 +3,9 @@ package provisioner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"net/url"
 	"sync"
 	"time"
 
@@ -16,13 +18,10 @@ import (
 const testJITConfig = "jit-secret-value"
 
 var (
-	errNetwork = errNetworkReset{}
+	errNetwork = &url.Error{Op: "Get", URL: "https://sandbox.invalid/v0", Err: errors.New("connection reset by peer")}
 	errGone    = &sandbox.Error{StatusCode: 404, Code: sandbox.ErrorCodeNotFound, Message: "no such sandbox"}
+	errDenied  = &sandbox.Error{StatusCode: 403, Code: sandbox.ErrorCodePermissionDenied, Message: "denied"}
 )
-
-type errNetworkReset struct{}
-
-func (errNetworkReset) Error() string { return "connection reset by peer" }
 
 func exitedWith(code int) pollResult {
 	return pollResult{state: processState{Exited: true, ExitCode: &code}}
@@ -66,7 +65,7 @@ type fakeSandbox struct {
 	startErr      error
 	started       []processSpec
 	renewals      []time.Duration
-	renewErr      error
+	renewResults  []error
 	deleteResults []error
 	deleteCalls   int
 	deleteCtxErrs []error
@@ -88,7 +87,12 @@ func (s *fakeSandbox) RenewTimeout(_ context.Context, timeout time.Duration) err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.renewals = append(s.renewals, timeout)
-	return s.renewErr
+	if len(s.renewResults) == 0 {
+		return nil
+	}
+	result := s.renewResults[0]
+	s.renewResults = s.renewResults[1:]
+	return result
 }
 
 func (s *fakeSandbox) Delete(ctx context.Context) error {
