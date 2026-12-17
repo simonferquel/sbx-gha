@@ -1,0 +1,42 @@
+# Complete example of an sbx-gha configuration.
+# Check a file with: sbx-gha config validate --config examples/config.yaml
+# Every field is documented in docs/configuration.md.
+
+github:
+  # Organization, repository or enterprise URL.
+  url: https://github.com/my-org
+  # Authenticate as a GitHub App. Leave this block out to use a personal access token (development only).
+  app:
+    clientID: Iv23abc
+    installationID: 123456
+    # Path of the private key file; the key itself never goes in this file.
+    privateKeyFile: /secrets/app.pem
+
+controller:
+  # Sandboxes being created at the same time, across all pools. Default: 10.
+  maxConcurrentCreates: 10
+
+pools:
+  # Jobs select this pool with `runs-on: sbx-go`.
+  - name: sbx-go
+    # Extra labels, in addition to the pool name.
+    labels: [linux, go]
+    kits:
+      # Short form: a reference.
+      - docker.io/simonferquel/sbx-gha:runner-1
+      # Long form: a reference and its arguments.
+      - ref: docker.io/my-org/go-toolchain:1.27
+        args: {version: "1.27"}
+    # One of micro, small, medium, large, xl, xxl. Default: the sandbox service default.
+    size: medium
+    # Runners kept ready when no job is queued. Default: 0.
+    minRunners: 0
+    maxRunners: 20
+    # Longest lifetime of a runner, in Go duration syntax. Default: 6h.
+    jobTimeout: 2h
+
+  - name: sbx-small
+    kits:
+      - docker.io/simonferquel/sbx-gha:runner-1
+    size: small
+    maxRunners: 5
