@@ -51,6 +51,36 @@ when they differ. It never deletes a scale set.
 The JIT config is deliberately never passed through kits, sandbox environment or kit
 arguments, because all of those are readable on the sandbox.
 
+## Sandbox provisioner
+
+`internal/provisioner` runs each runner in a Docker cloud sandbox, through the
+[sandbox SDK](https://github.com/docker/sandbox-sdk). It is the implementation of the scaler's
+`Provisioner` and `Instance` interfaces.
+
+- **Creation.** The sandbox is created from the pool's kits, in the order of the configuration with
+  their arguments, and from the pool's size preset (the service default when the pool has none). Its
+  display name is the runner name, and its labels are `sbx-gha-pool` (the pool name) and
+  `sbx-gha-runner` (the runner name). The creation carries an idempotency key derived from the
+  runner name, so a retried request cannot create a second sandbox. The secrets that the account
+  marks as default are not bound to the sandbox, because it runs workflow code.
+- **Time limit.** The sandbox has a time limit equal to the pool's `jobTimeout`, with the action
+  delete when it expires. When the runner takes a job, `JobStarted` restarts the limit to the full
+  `jobTimeout` from that moment. The service does not report the deadline back.
+- **Runner process.** The runner command (by default `/home/agent/actions-runner/run.sh` in
+  `/home/agent/actions-runner`) is started as a process in the sandbox, tagged `sbx-gha-runner`, with
+  the JIT config in the variable `ACTIONS_RUNNER_INPUT_JITCONFIG` of that process only. It is not in
+  the sandbox environment, the kit arguments, the labels or the name, and it is replaced by
+  `[REDACTED]` in the provisioner's logs and errors, and the API error messages of a refused process
+  start are dropped. When the process cannot be started the sandbox is deleted.
+- **Watching.** The process is checked every 10 seconds, with a random spread of 20%, which is
+  6 requests per minute per runner: about 400 waiting runners use the 2500 requests per minute that
+  the service allows per account, which is why the polling of the SDK (every second) is not used.
+  Errors that are not a missing sandbox or process, such as network failures or rate limiting, are
+  retried at the same pace without end. The wait ends with success when the process exits, and
+  logs the exit code, plus the last lines of the output when it is not zero. It ends with an error
+  when the sandbox or the process is gone, which happens when the time limit deleted the sandbox.
+- **Deletion.** Deleting the sandbox succeeds when it does not exist anymore, so it can be repeated.
+
 ## State
 
 There is no database. State is rebuilt from two sources: GitHub (the scale set and its
@@ -91,7 +121,8 @@ customization mechanism.
 - A process started in a sandbox through the API keeps running with no client attached, and the
   controller detects its exit by polling.
 - The sandbox deadline is not reported back, and process output retention is limited, so
-  runner logs are streamed out as they are produced.
+  runner logs are to be streamed out as they are produced. The provisioner only logs the end of
+  the output of a runner that failed.
 - Not in the first version: several controller replicas per pool, macOS and Windows runners,
   shared build caches between runners, a hosted UI.
 - Not yet measured: the time from job queued to runner ready, expected to be dominated by
@@ -104,7 +135,7 @@ customization mechanism.
 |-----------|--------|
 | Command line skeleton (`sbx-gha version`) | done |
 | Configuration loading and validation (`sbx-gha config validate`) | done |
-| Sandbox provisioner | not started |
+| Sandbox provisioner | done; not wired to a command yet |
 | Scaler (scale set listener and scaling loop) | scaling logic done; not wired to a command yet |
 | Reconciliation and failure handling | not started |
 | Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; sandbox creation checked on the cloud service, no job run yet |

@@ -31,6 +31,7 @@ part of `make verify`; see [kits.md](kits.md#building-and-validating-locally).
 |------|----------|
 | `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
 | `internal/config/` | Configuration types, loading and validation |
+| `internal/provisioner/` | The scaler's `Provisioner` and `Instance` on Docker cloud sandboxes, through the sandbox SDK |
 | `internal/scaler/` | The scaling logic of one pool on top of `github.com/actions/scaleset`, against interfaces for the sandbox side |
 | `internal/configdoc/` | The generator of `docs/configuration.md`, run by `make docs`, with its drift test |
 | `examples/` | Example configuration, loaded by a test |
@@ -39,6 +40,7 @@ part of `make verify`; see [kits.md](kits.md#building-and-validating-locally).
 | `docs/` | Documentation, indexed by the map in `AGENTS.md` |
 | `.github/workflows/ci.yml` | The CI workflow |
 | `.github/workflows/kits.yml` | Builds, validates and publishes the kits |
+| `.github/workflows/cloud-tests.yml` | The cloud tests workflow |
 | `.golangci.yml` | Linter configuration |
 
 The documentation check run by `make test` understands inline Markdown links only (link text in square brackets followed by the target in parentheses), not reference-style links.
@@ -62,3 +64,23 @@ the kit natively on amd64 and arm64 runners, validates it with `kit-tck` and smo
 runner image. A separate job builds and validates the kit for both platforms, without pushing, as
 publishing does. These jobs have read-only permissions and no secrets. On `main` it also publishes the kit; that
 job alone uses the Docker Hub secrets. See [kits.md](kits.md#publishing).
+
+## Cloud tests
+
+`internal/provisioner/cloud_test.go` runs the provisioner against the real sandbox service. It has the build tag `cloud`, so
+`make test` does not run it. It needs the credentials of a Docker Hub account in `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
+(a personal access token), and skips itself when they are empty:
+
+```sh
+go test -tags cloud -count=1 -v ./internal/provisioner/
+```
+
+The tests create micro sandboxes with a time limit of at most 5 minutes, named `sbx-gha-test-<run>-<case>`, and delete them when they
+end. They cover the whole life of a runner (labels, JIT config reaching the process, time limit restart, wait, deletion), the end of a
+wait when the sandbox is deleted, and the deletion of a sandbox whose time limit expired.
+`TestCloudCleanup` deletes every sandbox of the account whose name starts with `sbx-gha-test-`, and no other.
+Lint and vet skip tagged files unless given the tag: use `go vet -tags cloud` and `golangci-lint run --build-tags cloud`.
+
+`.github/workflows/cloud-tests.yml` runs them on pull requests that change `internal/provisioner/` or the workflow itself, with the
+repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`, one run at a time, and finishes with `TestCloudCleanup`. A pull request from
+a fork has no access to the secrets: the workflow then skips the tests and says so in a notice.
