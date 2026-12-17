@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PROBE_PHASES: "U"
-  PROBE_KITS: "longrun ubuntu ubuntu/ubuntu-dockerd dockerd home-file outside-file symlink env install-hook install-hook-net startup-hook net-broad"
+  PROBE_PHASES: "BCD"
+  PROBE_KITS: "ubuntu ubuntu/ubuntu-dockerd"
   PROBE_OUT: ${{ github.workspace }}/probe/out
 
 jobs:

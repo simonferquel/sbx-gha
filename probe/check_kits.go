@@ -74,6 +74,9 @@ func checkCustomKit(ctx context.Context, rep *Report) error {
 			entry["first_exec"] = sh(ctx, box, "", "true")
 			if i == 1 {
 				entry["identity_default_user"] = sh(ctx, box, "", identityScript)
+				for _, kitName := range []string{"sbx-gha", "ubuntu", "probe-ubuntu", "simonferquel/sbx-gha", "docker.io/simonferquel/sbx-gha", kitRef("ubuntu"), kitRepo() + ":probe-ubuntu", "shell"} {
+					entry["list_by_kit_name:"+kitName] = listNames(ctx, c, sandbox.ListSandboxesOptions{KitName: kitName})
+				}
 				entry["root_via_cmd_user"] = sh(ctx, box, "0", "id; echo $HOME")
 				entry["uid_1000_via_cmd_user"] = sh(ctx, box, "1000", "id")
 				entry["exec_without_shell"] = func() execResult {
