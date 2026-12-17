@@ -16,6 +16,7 @@ planned and what is implemented.
 | [docs/architecture.md](docs/architecture.md) | Target architecture: pools, how a job gets a runner, state, kits, known limits, implementation status |
 | [docs/configuration.md](docs/configuration.md) | Reference of the configuration file, generated from the Go types; `sbx-gha config validate` checks a file |
 | [docs/kits.md](docs/kits.md) | The base runner kit: contents, contract with the controller, customizing a pool, what was checked on a cloud sandbox, building and publishing |
+| [docs/operations.md](docs/operations.md) | Running the controller: `sbx-gha run`, environment variables and credentials, signals and shutdown, known limits |
 | [docs/development.md](docs/development.md) | Toolchain, make targets, repository layout, how CI runs |
 
 Read the page that matches your task before changing code.

@@ -124,7 +124,7 @@ customization mechanism.
 
 ## Scaling and reliability
 
-- One listener per pool, and one goroutine per runner start or watch. Sandbox creation is
+- One listener per pool, restarted with a backoff when it fails, and one goroutine per runner start or watch. Sandbox creation is
   bounded by a limit shared by all pools.
 - Scaling relies on the job counts reported by GitHub's scale set protocol, so no webhooks
   can be missed.
@@ -141,6 +141,7 @@ customization mechanism.
 - The sandbox deadline is not reported back, and process output retention is limited, so
   runner logs are to be streamed out as they are produced. The provisioner only logs the end of
   the output of a runner that failed.
+- Runners left by a previous controller process are not tracked by the next one until adoption lands; see [operations](operations.md#known-limits).
 - Not in the first version: several controller replicas per pool, macOS and Windows runners,
   shared build caches between runners, a hosted UI.
 - Not yet measured: the time from job queued to runner ready, expected to be dominated by
@@ -153,8 +154,9 @@ customization mechanism.
 |-----------|--------|
 | Command line skeleton (`sbx-gha version`) | done |
 | Configuration loading and validation (`sbx-gha config validate`) | done |
-| Sandbox provisioner | done; not wired to a command yet |
-| Scaler (scale set listener and scaling loop) | scaling logic done; not wired to a command yet |
+| Sandbox provisioner | done |
+| Scaler (scale set listener and scaling loop) | done |
+| Controller (`sbx-gha run`: one listener per pool, restart with backoff, shutdown) | done; does not adopt runners of a previous process yet, see [operations](operations.md) |
 | Reconciliation and failure handling | not started |
 | Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; sandbox creation checked on the cloud service, no job run yet |
 | Observability (logs, metrics, health endpoint) | not started |
