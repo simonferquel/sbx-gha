@@ -49,8 +49,10 @@ type workflowJob struct {
 }
 
 type repoRunner struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Busy   bool   `json:"busy"`
 }
 
 func (g *githubAPI) repoPath(format string, args ...any) string {
