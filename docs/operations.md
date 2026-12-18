@@ -32,7 +32,8 @@ installation ID come from the configuration, and the private key is read from th
 ### GitHub permissions
 
 The permissions below come from GitHub's documentation of how Actions Runner Controller authenticates
-to the scale set API, which uses the same API. They have not been checked against this controller yet.
+to the scale set API, which uses the same API. Only one case has been checked against this controller: the
+fine-grained personal access token on a repository, with the permissions given in the observation below.
 
 - GitHub App on a repository: repository permission Administration (read and write) and Metadata (read),
   plus the organization permission Self-hosted runners (read and write).
@@ -42,6 +43,15 @@ to the scale set API, which uses the same API. They have not been checked agains
 - Classic personal access token: the `repo` scope for a repository, `admin:org` for an organization.
 - Fine-grained personal access token: Administration (read and write) for a repository; Administration
   (read) and Self-hosted runners (read and write) for an organization.
+
+Observed on 2026-12-17, on one account: a fine-grained personal access token limited to one private
+repository, with the repository permissions Administration (read and write) and Actions (read and write),
+was enough for the controller to create the scale set and to register just-in-time runners, and for the
+[end-to-end test](development.md#end-to-end-test) to delete the scale set with the same token. The runs never
+showed the controller removing a runner registration: every runner took a job, and GitHub removes those itself.
+The token held both permissions together, and the test itself uses the Actions permission to dispatch
+workflows and cancel runs, so this shows neither that Administration alone is enough nor whether the
+controller needs Actions. Organization and enterprise scopes, and GitHub Apps, have not been exercised.
 
 ### Docker credentials
 
@@ -163,5 +173,3 @@ time limit deletes them, and the scale sets stay in place.
   open on the service. This has not been tested; the retry with a delay is the expected recovery.
 - The HTTP endpoints have no TLS and no authentication, and `/readyz` reports on the listeners only: it
   does not tell whether sandboxes can be created.
-- No end-to-end test of the command exists yet: it needs a GitHub repository where runners can be
-  registered.

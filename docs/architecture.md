@@ -158,5 +158,6 @@ customization mechanism.
 | Scaler (scale set listener and scaling loop) | done |
 | Controller (`sbx-gha run`: one listener per pool, restart with backoff, shutdown) | done; does not adopt runners of a previous process yet, see [operations](operations.md) |
 | Reconciliation and failure handling | not started |
-| Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; sandbox creation checked on the cloud service, no job run yet |
+| Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; jobs run on it through the end-to-end test (shell steps, `docker run`, `docker build`, `sudo`) |
+| End-to-end test ([development](development.md#end-to-end-test)) | done: a real job, and two at once, on sandbox runners; runs on pull requests that touch the code |
 | Observability | done: logs on stderr in text or JSON, `/healthz`, `/readyz` and Prometheus `/metrics` on an optional address, see [operations](operations.md#http-endpoints) |

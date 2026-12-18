@@ -6,8 +6,8 @@ then deleted. Runner environments are customized with sandbox kits. It is
 written in Go and ships as a single binary, `sbx-gha`.
 
 The project is at an early stage: configuration, the pool scaler, the sandbox
-provisioner, the `run` controller and the base runner kit exist, without an
-end-to-end run against GitHub yet. [docs/architecture.md](docs/architecture.md)
+provisioner, the `run` controller and the base runner kit exist, and an
+end-to-end test runs real jobs on them. [docs/architecture.md](docs/architecture.md)
 says what is planned and what is implemented.
 
 ## Documentation map

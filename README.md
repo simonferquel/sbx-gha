@@ -8,8 +8,8 @@ kits.
 ## Status
 
 Early. The configuration, the pool scaler, the sandbox provisioner, the `sbx-gha run` controller
-(with health and metrics endpoints) and the base runner kit exist. The controller has not run a job
-against GitHub end to end yet; see the implementation status table in the architecture page.
+(with health and metrics endpoints) and the base runner kit exist. An end-to-end test runs real GitHub
+Actions jobs on sandbox runners; see the implementation status table in the architecture page.
 
 ## Documentation
 
