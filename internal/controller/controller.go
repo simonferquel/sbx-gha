@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/actions/scaleset"
 	"github.com/actions/scaleset/listener"
 
 	"github.com/simonferquel/sbx-gha/internal/config"
@@ -32,11 +33,24 @@ type Session interface {
 	Close(ctx context.Context) error
 }
 
+// RunnerFinder lists the runner environments of a pool that already exist. It is satisfied by *provisioner.Provisioner.
+type RunnerFinder interface {
+	Existing(ctx context.Context, pool config.Pool, skip func(name string) bool) ([]scaler.ExistingRunner, error)
+}
+
+// RunnerLookup finds the registration of a runner by name. It returns nil without an error when there is none.
+// It is satisfied by *scaleset.Client.
+type RunnerLookup interface {
+	GetRunnerByName(ctx context.Context, name string) (*scaleset.RunnerReference, error)
+}
+
 // Dependencies are the services the controller talks to.
 type Dependencies struct {
-	ScaleSets   scaler.ScaleSetClient
-	Runners     scaler.RunnerClient
-	Provisioner scaler.Provisioner
+	ScaleSets     scaler.ScaleSetClient
+	Runners       scaler.RunnerClient
+	RunnersByName RunnerLookup
+	Provisioner   scaler.Provisioner
+	Finder        RunnerFinder
 	// OpenSession creates a message session for a scale set.
 	OpenSession func(ctx context.Context, scaleSetID int) (Session, error)
 	// Listen delivers the messages of the session to the scaler until ctx is done or a failure occurs.
@@ -116,12 +130,18 @@ type supervisor struct {
 	jobs       currentSession
 	session    Session
 
+	adopted bool
+	// adoptionFailures counts the attempts that failed on some runner, as opposed to on the listing.
+	adoptionFailures int
+	orphans          sync.WaitGroup
+
 	metrics   *metrics.PoolMetrics
 	listening atomic.Bool
 	livePool  atomic.Pointer[scaler.Pool]
 }
 
 func (s *supervisor) run(ctx context.Context) {
+	defer s.orphans.Wait()
 	delay := initialBackoff
 	for {
 		listened, err := s.serve(ctx)
@@ -147,6 +167,13 @@ func (s *supervisor) serve(ctx context.Context) (time.Duration, error) {
 		if err := s.createPool(ctx); err != nil {
 			return 0, err
 		}
+	}
+	if !s.adopted {
+		if err := s.adoptExisting(ctx); err != nil {
+			return 0, err
+		}
+		s.adopted = true
+		s.orphans.Go(func() { s.deleteOrphansPeriodically(ctx) })
 	}
 	session, err := s.deps.OpenSession(ctx, s.scaleSetID)
 	if err != nil {

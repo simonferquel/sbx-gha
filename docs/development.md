@@ -31,8 +31,8 @@ part of `make verify`; see [kits.md](kits.md#building-and-validating-locally).
 |------|----------|
 | `cmd/sbx-gha/` | The `sbx-gha` binary: command dispatch and `main` |
 | `internal/config/` | Configuration types, loading and validation |
-| `internal/provisioner/` | The scaler's `Provisioner` and `Instance` on Docker cloud sandboxes, through the sandbox SDK |
-| `internal/controller/` | The composition behind `sbx-gha run`: credentials, one supervised listener per pool, backoff, shutdown, secret redaction in logs, the health and metrics endpoints |
+| `internal/provisioner/` | The scaler's `Provisioner` and `Instance` on Docker cloud sandboxes, through the sandbox SDK, and the listing of the runners an earlier controller left |
+| `internal/controller/` | The composition behind `sbx-gha run`: credentials, one supervised listener per pool, adoption of existing runners and orphan cleanup, backoff, shutdown, secret redaction in logs, the health and metrics endpoints |
 | `internal/metrics/` | The Prometheus registry and the collector that reads the pools at scrape time; the only package that imports Prometheus |
 | `internal/scaler/` | The scaling logic of one pool on top of `github.com/actions/scaleset`, against interfaces for the sandbox side |
 | `internal/e2e/` | The end-to-end test (build tag `e2e`): the controller binary, a private GitHub repository and the sandbox service; `testdata/job.yml` is a copy of the workflow it dispatches |
@@ -103,6 +103,8 @@ and a `jobTimeout` of 10 minutes:
 
 1. Starts `sbx-gha run` and waits for the `pool started` log line. A GitHub token that cannot create the
    scale set shows up here as the `pool listener stopped, restarting` warning, and the test fails with its error.
+   The controller then adopts the runners an earlier controller left (none, for a fresh pool name) before its listener
+   starts: a failure of the sandbox listing shows up as the same warning.
 2. Dispatches the workflow `job.yml` of the end-to-end repository with the pool name as `runs-on` and a unique
    run name, finds the run by that name and waits for it, at most 8 minutes. The job prints `uname -a`,
    `id` and the runner name, runs `docker run --rm hello-world` and `docker build`, and calls `sudo -n true`.

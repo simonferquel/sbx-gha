@@ -2,9 +2,12 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/actions/scaleset"
@@ -40,10 +43,13 @@ func Connect(cfg *config.Config, creds Credentials, build BuildInfo, logger *slo
 	if err != nil || owner == "" {
 		owner = "sbx-gha"
 	}
+	sandboxProvisioner := provisioner.New(sandboxes, provisionerOptions(cfg, logger))
 	return Dependencies{
-		ScaleSets:   github,
-		Runners:     github,
-		Provisioner: provisioner.New(sandboxes, provisioner.Options{Logger: logger}),
+		ScaleSets:     github,
+		Runners:       github,
+		RunnersByName: github,
+		Provisioner:   sandboxProvisioner,
+		Finder:        sandboxProvisioner,
 		OpenSession: func(ctx context.Context, scaleSetID int) (Session, error) {
 			return github.MessageSessionClient(ctx, scaleSetID, owner)
 		},
@@ -56,6 +62,17 @@ func Connect(cfg *config.Config, creds Credentials, build BuildInfo, logger *slo
 		},
 		Logger: logger,
 	}, nil
+}
+
+func provisionerOptions(cfg *config.Config, logger *slog.Logger) provisioner.Options {
+	return provisioner.Options{Installation: installationID(cfg.GitHub.URL), Logger: logger}
+}
+
+// installationID identifies a GitHub target in the labels of the sandboxes. Two spellings of one URL give the same identifier.
+func installationID(githubURL string) string {
+	normalised := strings.TrimRight(strings.ToLower(strings.TrimSpace(githubURL)), "/")
+	sum := sha256.Sum256([]byte(normalised))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 func newGitHubClient(cfg *config.Config, creds Credentials, build BuildInfo) (*scaleset.Client, error) {
@@ -77,3 +94,8 @@ func newGitHubClient(cfg *config.Config, creds Credentials, build BuildInfo) (*s
 		SystemInfo:          info,
 	})
 }
+
+var (
+	_ RunnerFinder = (*provisioner.Provisioner)(nil)
+	_ RunnerLookup = (*scaleset.Client)(nil)
+)

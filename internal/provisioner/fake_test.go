@@ -41,6 +41,8 @@ type fakeAPI struct {
 	specs     []sandboxSpec
 	createErr error
 	sandbox   *fakeSandbox
+	listed    []listedSandbox
+	listErr   error
 }
 
 func newFakeAPI() *fakeAPI {
@@ -55,6 +57,12 @@ func (a *fakeAPI) Create(_ context.Context, spec sandboxSpec) (sandboxHandle, er
 		return nil, a.createErr
 	}
 	return a.sandbox, nil
+}
+
+func (a *fakeAPI) List(context.Context) ([]listedSandbox, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.listed, a.listErr
 }
 
 type fakeSandbox struct {

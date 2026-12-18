@@ -64,6 +64,16 @@ func TestStartBuildsSpecFromPool(t *testing.T) {
 	}
 }
 
+func TestStartLabelsTheSandboxWithTheInstallation(t *testing.T) {
+	api := newFakeAPI()
+
+	mustStart(t, api, Options{Installation: "inst-1"}, testRequest())
+
+	if got := api.specs[0].Labels[installationLabel]; got != "inst-1" {
+		t.Errorf("installation label = %q, want inst-1", got)
+	}
+}
+
 func TestStartMapsEverySizePreset(t *testing.T) {
 	want := map[string]sandbox.Size{
 		"micro": sandbox.SizeMicro, "small": sandbox.SizeSmall, "medium": sandbox.SizeMedium,

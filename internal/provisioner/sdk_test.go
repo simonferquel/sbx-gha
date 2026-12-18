@@ -102,7 +102,7 @@ func TestStartSendsTheRequestsOfTheSpecThroughTheRealSDK(t *testing.T) {
 		{Ref: "docker.io/my-org/toolchain:1.27"},
 	}
 
-	_, err = New(client, Options{RunnerCommand: []string{"sh", "-c", "run-it"}, RunnerDir: "/work"}).Start(context.Background(), req)
+	_, err = New(client, Options{RunnerCommand: []string{"sh", "-c", "run-it"}, RunnerDir: "/work", Installation: "inst-1"}).Start(context.Background(), req)
 
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -115,7 +115,7 @@ func TestStartSendsTheRequestsOfTheSpecThroughTheRealSDK(t *testing.T) {
 		"display_name":    "runner-1",
 		"kits":            []any{map[string]any{"ref": "docker.io/sbx/shell:latest", "args": map[string]any{"shell": "bash"}}, map[string]any{"ref": "docker.io/my-org/toolchain:1.27"}},
 		"resources":       map[string]any{"cpus": float64(2), "memory_mib": float64(4096)},
-		"labels":          map[string]any{"sbx-gha-pool": "linux", "sbx-gha-runner": "runner-1"},
+		"labels":          map[string]any{"sbx-gha-pool": "linux", "sbx-gha-runner": "runner-1", "sbx-gha-installation": "inst-1"},
 		"timeout_seconds": float64(7200),
 		"on_timeout":      "delete",
 	}
