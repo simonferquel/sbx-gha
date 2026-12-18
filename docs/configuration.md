@@ -46,6 +46,7 @@ Settings of the controller process.
 | Field | Type | Required or default | Description |
 |-------|------|---------------------|-------------|
 | `maxConcurrentCreates` | integer | default `10` | Bounds the number of sandboxes being created at the same time, across all pools. It must be at least 1. |
+| `listenAddress` | string | optional | Host and port the controller serves /healthz, /readyz and /metrics on, for example 127.0.0.1:9090 or :9090. When absent, no HTTP server is started. The endpoints use neither TLS nor authentication: bind a loopback address or a private network. |
 
 ## `pools[]`
 

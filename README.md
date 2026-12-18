@@ -7,9 +7,9 @@ kits.
 
 ## Status
 
-Early: **not usable yet**. Only the command line skeleton exists (`sbx-gha version`).
-The architecture is designed but not implemented; see the implementation status
-table in the architecture page.
+Early. The configuration, the pool scaler, the sandbox provisioner, the `sbx-gha run` controller
+(with health and metrics endpoints) and the base runner kit exist. The controller has not run a job
+against GitHub end to end yet; see the implementation status table in the architecture page.
 
 ## Documentation
 

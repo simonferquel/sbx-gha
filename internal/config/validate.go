@@ -3,8 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -15,6 +17,9 @@ func (c *Config) Validate() error {
 	c.GitHub.validate(&p)
 	if c.Controller.MaxConcurrentCreates < 1 {
 		p.add("controller.maxConcurrentCreates", "must be at least 1")
+	}
+	if c.Controller.ListenAddress != "" && !isListenAddress(c.Controller.ListenAddress) {
+		p.add("controller.listenAddress", "must be host:port with a port from 1 to 65535, got %q", c.Controller.ListenAddress)
 	}
 	if len(c.Pools) == 0 {
 		p.add("pools", "at least one pool is required")
@@ -30,6 +35,15 @@ func (c *Config) Validate() error {
 		pool.validate(path, &p)
 	}
 	return errors.Join(p...)
+}
+
+func isListenAddress(address string) bool {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	number, err := strconv.Atoi(port)
+	return err == nil && number >= 1 && number <= 65535
 }
 
 type problems []error

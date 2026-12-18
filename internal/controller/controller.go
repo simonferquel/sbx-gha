@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/actions/scaleset/listener"
 
 	"github.com/simonferquel/sbx-gha/internal/config"
+	"github.com/simonferquel/sbx-gha/internal/metrics"
 	"github.com/simonferquel/sbx-gha/internal/scaler"
 )
 
@@ -39,6 +42,12 @@ type Dependencies struct {
 	// Listen delivers the messages of the session to the scaler until ctx is done or a failure occurs.
 	Listen func(ctx context.Context, session Session, cfg listener.Config, scaler listener.Scaler) error
 	Logger *slog.Logger
+
+	// HTTPListener, when set, is where Run serves /healthz, /readyz and /metrics until it returns.
+	HTTPListener net.Listener
+
+	// Metrics receives the pools' metrics. When nil, they are collected in a registry nobody reads.
+	Metrics *metrics.Registry
 }
 
 // Run serves every pool of the configuration until ctx is done, then shuts the pools down and closes the message sessions.
@@ -46,6 +55,9 @@ type Dependencies struct {
 func Run(ctx context.Context, cfg *config.Config, deps Dependencies) {
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.DiscardHandler)
+	}
+	if deps.Metrics == nil {
+		deps.Metrics = metrics.New("", "")
 	}
 	limiter := scaler.NewStartLimiter(cfg.Controller.MaxConcurrentCreates)
 
@@ -58,8 +70,11 @@ func Run(ctx context.Context, cfg *config.Config, deps Dependencies) {
 			limiter: limiter,
 			logger:  deps.Logger.With("pool", pool.Name),
 		}
+		supervisors[i].metrics = deps.Metrics.AddPool(pool, supervisors[i])
 		running.Go(func() { supervisors[i].run(ctx) })
 	}
+
+	stopHTTP := serveHTTP(deps.HTTPListener, supervisors, deps.Metrics, deps.Logger)
 
 	<-ctx.Done()
 	deps.Logger.Info("shutting down")
@@ -70,6 +85,7 @@ func Run(ctx context.Context, cfg *config.Config, deps Dependencies) {
 		closing.Go(s.closeSession)
 	}
 	closing.Wait()
+	stopHTTP()
 }
 
 func shutdownPools(supervisors []*supervisor, logger *slog.Logger) {
@@ -99,6 +115,10 @@ type supervisor struct {
 	scalerPool *scaler.Pool
 	jobs       currentSession
 	session    Session
+
+	metrics   *metrics.PoolMetrics
+	listening atomic.Bool
+	livePool  atomic.Pointer[scaler.Pool]
 }
 
 func (s *supervisor) run(ctx context.Context) {
@@ -112,6 +132,7 @@ func (s *supervisor) run(ctx context.Context) {
 		if listened >= stableListenerRun {
 			delay = initialBackoff
 		}
+		s.metrics.ListenerRestarted()
 		s.logger.Warn("pool listener stopped, restarting", "error", err, "retryIn", delay)
 		if !sleep(ctx, delay) {
 			return
@@ -135,7 +156,9 @@ func (s *supervisor) serve(ctx context.Context) (time.Duration, error) {
 	s.jobs.set(session)
 
 	started := time.Now()
-	err = s.deps.Listen(ctx, session, listener.Config{ScaleSetID: s.scaleSetID, MaxRunners: s.pool.MaxRunners}, s.scalerPool)
+	s.listening.Store(true)
+	err = s.deps.Listen(ctx, session, listener.Config{ScaleSetID: s.scaleSetID, MaxRunners: s.pool.MaxRunners, Logger: s.listenerLogger(ctx)}, s.scalerPool)
+	s.listening.Store(false)
 	if err == nil {
 		err = errors.New("listener returned without error")
 	}
@@ -156,7 +179,9 @@ func (s *supervisor) createPool(ctx context.Context) error {
 		Provisioner: s.deps.Provisioner,
 		Limiter:     s.limiter,
 		Logger:      s.deps.Logger,
+		Observer:    s.metrics,
 	})
+	s.livePool.Store(s.scalerPool)
 	s.logger.Info("pool started", "scaleSetID", id, "minRunners", s.pool.MinRunners, "maxRunners", s.pool.MaxRunners)
 	return nil
 }

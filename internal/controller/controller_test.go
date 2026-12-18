@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/actions/scaleset/listener"
 
 	"github.com/simonferquel/sbx-gha/internal/config"
+	"github.com/simonferquel/sbx-gha/internal/metrics"
 	"github.com/simonferquel/sbx-gha/internal/scaler"
 )
 
@@ -135,6 +137,9 @@ type harness struct {
 	waitBlocker chan struct{}
 	secrets     []string
 	closeDelay  time.Duration
+	logLevel    slog.Level
+	httpServer  net.Listener
+	metrics     *metrics.Registry
 
 	mu             sync.Mutex
 	poolByID       map[int]string
@@ -267,17 +272,19 @@ func (h *harness) listenOn(ctx context.Context, session Session, cfg listener.Co
 // start runs the controller and returns a function that cancels it and waits for Run to return.
 func (h *harness) start() (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	logger := slog.New(NewRedactingHandler(slog.NewTextHandler(&h.logs, nil), NewRedactor(h.secrets...)))
+	logger := slog.New(NewRedactingHandler(slog.NewTextHandler(&h.logs, &slog.HandlerOptions{Level: h.logLevel}), NewRedactor(h.secrets...)))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		Run(ctx, h.cfg, Dependencies{
-			ScaleSets:   h,
-			Runners:     h,
-			Provisioner: provisionerFunc(h.Start),
-			OpenSession: h.openSession,
-			Listen:      h.listenOn,
-			Logger:      logger,
+			ScaleSets:    h,
+			Runners:      h,
+			Provisioner:  provisionerFunc(h.Start),
+			OpenSession:  h.openSession,
+			Listen:       h.listenOn,
+			Logger:       logger,
+			HTTPListener: h.httpServer,
+			Metrics:      h.metrics,
 		})
 	}()
 	return func() {

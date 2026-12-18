@@ -57,6 +57,12 @@ func TestValidateReportsProblemAtPath(t *testing.T) {
 		{"app without installation id", func(c *Config) { c.GitHub.App = &GitHubApp{ClientID: "i", PrivateKeyFile: "k"} }, "github.app.installationID"},
 		{"app without private key file", func(c *Config) { c.GitHub.App = &GitHubApp{ClientID: "i", InstallationID: 1} }, "github.app.privateKeyFile"},
 		{"zero concurrent creates", func(c *Config) { c.Controller.MaxConcurrentCreates = 0 }, "controller.maxConcurrentCreates"},
+		{"listen address without port", func(c *Config) { c.Controller.ListenAddress = "localhost" }, "controller.listenAddress"},
+		{"listen address that is only a port", func(c *Config) { c.Controller.ListenAddress = "9090" }, "controller.listenAddress"},
+		{"listen address with port zero", func(c *Config) { c.Controller.ListenAddress = ":0" }, "controller.listenAddress"},
+		{"listen address with port out of range", func(c *Config) { c.Controller.ListenAddress = ":65536" }, "controller.listenAddress"},
+		{"listen address with a service name", func(c *Config) { c.Controller.ListenAddress = ":http" }, "controller.listenAddress"},
+		{"listen address with an unbracketed IPv6 host", func(c *Config) { c.Controller.ListenAddress = "::1:9090" }, "controller.listenAddress"},
 		{"no pools", func(c *Config) { c.Pools = nil }, "pools"},
 		{"empty pool name", func(c *Config) { c.Pools[0].Name = "" }, "pools[0].name"},
 		{"pool name with whitespace", func(c *Config) { c.Pools[0].Name = "sbx go" }, "pools[0].name"},
@@ -86,6 +92,16 @@ func TestValidateReportsProblemAtPath(t *testing.T) {
 				t.Fatalf("Validate() = %v, want a problem at %s", err, tt.wantPath)
 			}
 		})
+	}
+}
+
+func TestValidateAcceptsListenAddresses(t *testing.T) {
+	for _, address := range []string{"", ":9090", "127.0.0.1:9090", "[::1]:9090", "localhost:1", "0.0.0.0:65535"} {
+		cfg := validConfig()
+		cfg.Controller.ListenAddress = address
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("listenAddress %q: Validate() = %v, want nil", address, err)
+		}
 	}
 }
 

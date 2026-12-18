@@ -39,6 +39,8 @@ type PoolConfig struct {
 	StartTimeout time.Duration
 	// Logger receives the pool's logs. When nil, logs are discarded.
 	Logger *slog.Logger
+	// Observer is told about runner starts and exits. When nil, the events are ignored.
+	Observer Observer
 }
 
 type runnerState int
@@ -94,6 +96,9 @@ func NewPool(cfg PoolConfig) *Pool {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Observer == nil {
+		cfg.Observer = noObserver{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Pool{
@@ -296,11 +301,13 @@ func (p *Pool) newRunnerNameLocked() string {
 
 func (p *Pool) start(r *runner) {
 	defer p.wg.Done()
+	decidedAt := time.Now()
 	runnerID, instance, err := p.create(r.name)
 	if p.ctx.Err() != nil {
 		return
 	}
 	if err != nil {
+		p.cfg.Observer.RunnerStartFailed()
 		p.logger.Warn("runner start failed", "runner", r.name, "error", err)
 		if runnerID != 0 {
 			p.removeRegistration(r.name, runnerID)
@@ -308,7 +315,9 @@ func (p *Pool) start(r *runner) {
 		p.forgetFailedStart(r)
 		return
 	}
-	p.registerStarted(r, runnerID, instance)
+	if p.registerStarted(r, runnerID, instance) {
+		p.cfg.Observer.RunnerStarted(time.Since(decidedAt))
+	}
 }
 
 // create returns the runner ID even when the start fails, so that the registration can be removed.
@@ -349,11 +358,12 @@ func (p *Pool) forgetFailedStart(r *runner) {
 	p.evaluateLocked()
 }
 
-func (p *Pool) registerStarted(r *runner, runnerID int64, instance Instance) {
+// registerStarted reports whether the runner was registered, which it is not once the pool is closed.
+func (p *Pool) registerStarted(r *runner, runnerID int64, instance Instance) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		return
+		return false
 	}
 	r.id = runnerID
 	r.instance = instance
@@ -367,6 +377,7 @@ func (p *Pool) registerStarted(r *runner, runnerID int64, instance Instance) {
 	p.wg.Add(1)
 	go p.watch(r)
 	p.evaluateLocked()
+	return true
 }
 
 func (p *Pool) watch(r *runner) {
@@ -383,6 +394,7 @@ func (p *Pool) watch(r *runner) {
 		return
 	}
 	p.logger.Info("runner exited", "runner", r.name, "tookJob", everBusy)
+	p.cfg.Observer.RunnerExited(everBusy)
 	p.deleteInstance(r)
 	if !everBusy {
 		p.removeRegistration(r.name, r.id)

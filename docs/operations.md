@@ -53,9 +53,67 @@ well under the 2500 requests per minute the service allows per account.
 
 ## Logs
 
-Logs are written to stderr by the standard `log/slog` text handler at level info. The controller logs
-one line per pool at start (`pool started`, with the scale set ID and the runner bounds), the runner
-lifecycle events of the scaler and the provisioner, and one line at shutdown.
+Logs are written to stderr by the standard `log/slog` handlers. The controller logs one line per pool at
+start (`pool started`, with the scale set ID and the runner bounds), the runner lifecycle events of the
+scaler and the provisioner, and one line at shutdown.
+
+| Flag | Values | Default |
+|------|--------|---------|
+| `--log-format` | `text` (`key=value` lines) or `json` (one JSON object per line) | `text` |
+| `--log-level` | `debug`, `info`, `warn` or `error` | `info` |
+
+Any other value is a usage error: the command prints the problem and the usage, and exits with code 2.
+The redaction of credentials described above applies to both formats.
+
+The message listener of the GitHub library logs once per long poll, and a poll can last up to two minutes (`MessagePollTimeout` of the library).
+Those lines are shown only at `--log-level debug`; they carry the number of the last message and the
+number of assigned jobs, and are still labelled `level=INFO` in the output.
+
+## HTTP endpoints
+
+When `controller.listenAddress` is set in the [configuration](configuration.md), the controller serves
+these endpoints on that address; when it is absent, no HTTP server is started. The server speaks plain
+HTTP with no authentication, so bind a loopback address or an address of a private network, and never
+expose it to the internet. If the address cannot be bound, the command prints the error and exits with
+code 1. On shutdown the server stops after the pools have stopped.
+
+| Endpoint | Answer |
+|----------|--------|
+| `GET /healthz` | `200` with `ok` for as long as the process runs. It does not depend on GitHub or on the pools. |
+| `GET /readyz` | `200` with `ok` when every pool has an open message session with its listener running. Otherwise `503` with the names of the pools that are not listening, one per line. A pool is not listening before its first start, while it is retrying after a failure, and while the controller shuts down. |
+| `GET /metrics` | The metrics below in the Prometheus text format. |
+
+A scrape configuration for Prometheus:
+
+```yaml
+scrape_configs:
+  - job_name: sbx-gha
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+```
+
+## Metrics
+
+The metrics are registered in a registry of their own, next to the standard Go runtime (`go_*`) and
+process (`process_*`) metrics. Every pool metric carries the label `pool`, the name of the pool.
+No label ever holds a runner name, a sandbox ID or a job ID, so the number of series depends only on the
+number of pools.
+
+| Metric | Type | Labels | Meaning |
+|--------|------|--------|---------|
+| `sbx_gha_build_info` | gauge | `version`, `commit` | Always 1; the labels tell what is running. |
+| `sbx_gha_pool_runners` | gauge | `pool`, `state` | Runners the controller tracks, by `state`: `starting` (sandbox being created), `idle`, `busy` (has taken a job) or `removing` (an excess idle runner being deregistered). A runner whose job GitHub reported complete keeps its state until its process exits. |
+| `sbx_gha_pool_assigned_jobs` | gauge | `pool` | Jobs assigned to the pool: the last `totalAssignedJobs` reported by GitHub, less one for each runner that exited after taking a job before GitHub reported the job complete. |
+| `sbx_gha_pool_runners_min` | gauge | `pool` | `minRunners` of the configuration. |
+| `sbx_gha_pool_runners_max` | gauge | `pool` | `maxRunners` of the configuration. |
+| `sbx_gha_runner_starts_total` | counter | `pool`, `result` | Runner starts, with `result` `success` or `failure`. A start interrupted by the shutdown is not counted. |
+| `sbx_gha_runner_start_duration_seconds` | histogram | `pool` | Time of successful starts, from the decision to start the runner until it is registered as started. It includes the wait for a free creation slot (`controller.maxConcurrentCreates`). Buckets: 2, 5, 10, 15, 30, 45, 60, 90, 120, 180, 300 and 600 seconds. |
+| `sbx_gha_runner_exits_total` | counter | `pool`, `took_job` | Runners whose process exited, with `took_job` `true` or `false`. Idle runners that the controller removes itself are not counted. |
+| `sbx_gha_pool_listening` | gauge | `pool` | 1 when the pool has an open message session with its listener running, else 0; the state `/readyz` reports. |
+| `sbx_gha_listener_restarts_total` | counter | `pool` | Times the pool was retried after its listener, scale set lookup or message session failed, see [failures](#failures-and-restarts). |
+
+The pool gauges are read from the pool when Prometheus scrapes, so they are never older than the scrape.
+Each counter series of a pool exists from the start of the controller, at 0.
 
 ## Failures and restarts
 
@@ -89,8 +147,8 @@ time limit deletes them, and the scale sets stay in place.
 | Code | Meaning |
 |------|---------|
 | 0 | Clean shutdown, or `--help` |
-| 1 | Invalid configuration, missing credential, or a client that could not be created |
-| 2 | Wrong command line |
+| 1 | Invalid configuration, missing credential, a client that could not be created, or an HTTP address that could not be bound |
+| 2 | Wrong command line, including an invalid `--log-format` or `--log-level` |
 
 ## Known limits
 
@@ -103,6 +161,7 @@ time limit deletes them, and the scale sets stay in place.
 - One controller per scale set: two controllers running the same pool name are not supported.
 - Starting a controller soon after another one stopped may find the previous message session still
   open on the service. This has not been tested; the retry with a delay is the expected recovery.
-- No metrics, health endpoint or structured logging options yet.
+- The HTTP endpoints have no TLS and no authentication, and `/readyz` reports on the listeners only: it
+  does not tell whether sandboxes can be created.
 - No end-to-end test of the command exists yet: it needs a GitHub repository where runners can be
   registered.

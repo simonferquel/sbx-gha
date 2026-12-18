@@ -15,6 +15,9 @@ github:
 controller:
   # Sandboxes being created at the same time, across all pools. Default: 10.
   maxConcurrentCreates: 10
+  # Serves /healthz, /readyz and /metrics. No TLS, no authentication: keep it on a loopback address or a private network.
+  # Default: no HTTP server.
+  listenAddress: 127.0.0.1:9090
 
 pools:
   # Jobs select this pool with `runs-on: sbx-go`.
