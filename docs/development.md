@@ -103,6 +103,8 @@ and a `jobTimeout` of 10 minutes:
 
 1. Starts `sbx-gha run` and waits for the `pool started` log line. A GitHub token that cannot create the
    scale set shows up here as the `pool listener stopped, restarting` warning, and the test fails with its error.
+   The controller then adopts the runners an earlier controller left (none, for a fresh pool name) before its listener
+   starts: a failure of the sandbox listing shows up as the same warning.
 2. Dispatches the workflow `job.yml` of the end-to-end repository with the pool name as `runs-on` and a unique
    run name, finds the run by that name and waits for it, at most 8 minutes. The job prints `uname -a`,
    `id` and the runner name, runs `docker run --rm hello-world` and `docker build`, and calls `sudo -n true`.
