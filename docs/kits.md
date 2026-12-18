@@ -128,6 +128,12 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
   `docker build` of a two-line Dockerfile (`FROM busybox`, `RUN echo built`) succeeded, and `sudo -n true`
   succeeded. Two jobs dispatched at the same time ran on two runners in two sandboxes. On 2026-12-18 a job also ran on a runner
   that a second controller had adopted from the first one, which had been stopped.
+- Actions ran on the kit, observed on 2026-12-18 on one Docker cloud account by the
+  [end-to-end test](development.md#end-to-end-test), which requires each step below to conclude `success`:
+  `actions/checkout` of the private test repository with the job's `GITHUB_TOKEN`, `actions/setup-go` (a Go
+  version downloaded into the tool cache, then `go version`), `actions/cache` (and its post step), `actions/upload-artifact`
+  and a container action (`docker://alpine`, pinned by digest). In that run, which the test does not assert, the test repository
+  listed the uploaded artifact and the saved cache entry afterwards.
 - Docker works in the runner kit without any extra kit. A kit that declares `dockerd@1` as required is
   refused at creation with `KIT_ADMISSION_REJECTED`; declared as optional, or not declared, it is accepted.
   Never declare it as required.
@@ -143,8 +149,8 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
 ## Not yet verified
 
 - Architectures other than amd64.
-- Whether the bundled Node runtime of the runner trusts the sandbox's proxy CA: the end-to-end job ran
-  shell steps only, no JavaScript action.
+- Job-level `container:`, `services:`, composite and reusable workflows, a cache restored by a later run,
+  and long jobs: the end-to-end job does not use them.
 - Whether processes the controller starts in the sandbox inherit the image's `ENV` (the Go example relies on it for `PATH`).
 - The publish workflow, which has not run yet.
 
