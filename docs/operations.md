@@ -138,7 +138,8 @@ number of pools.
 | `sbx_gha_runner_start_duration_seconds` | histogram | `pool` | Time of successful starts, from the decision to start the runner until it is registered as started. It includes the wait for a free creation slot (`controller.maxConcurrentCreates`). Buckets: 2, 5, 10, 15, 30, 45, 60, 90, 120, 180, 300 and 600 seconds. |
 | `sbx_gha_runner_exits_total` | counter | `pool`, `took_job` | Runners whose process exited, with `took_job` `true` or `false`. Idle runners that the controller removes itself are not counted. |
 | `sbx_gha_pool_listening` | gauge | `pool` | 1 when the pool has an open message session with its listener running, else 0; the state `/readyz` reports. |
-| `sbx_gha_listener_restarts_total` | counter | `pool` | Times the pool was retried after its listener, scale set lookup or message session failed, see [failures](#failures-and-restarts). |
+| `sbx_gha_listener_restarts_total` | counter | `pool` | Times the pool was retried after its listener, scale set lookup or message session failed, see [failures](#failures-and-restarts). A failed adoption attempt at start counts too: it goes through the same retry. |
+| `sbx_gha_orphans_deleted_total` | counter | `pool` | Sandboxes of the pool that the orphan cleanup deleted, see [architecture](architecture.md#state). |
 
 The pool gauges are read from the pool when Prometheus scrapes, so they are never older than the scrape.
 Each counter series of a pool exists from the start of the controller, at 0.
@@ -155,7 +156,7 @@ Before its listener first starts, a pool adopts the runners that an earlier cont
 [architecture](architecture.md#state)). If the sandbox listing or a lookup on GitHub fails, the log
 shows `pool listener stopped, restarting` with an error beginning `adopt existing runners`, and the pool
 retries with the delay above without starting its listener, so it starts no runner until adoption has
-succeeded once. A listing that fails is retried without limit. A failure on some runners only, such as a
+succeeded once, and `/readyz` reports it as not listening until then. A listing that fails is retried without limit. A failure on some runners only, such as a
 lookup on GitHub that keeps failing for one runner name, is retried up to the third attempt, which logs
 `some existing runners could not be examined` and lets the pool start. Other pools are not affected.
 

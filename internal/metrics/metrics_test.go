@@ -72,6 +72,7 @@ func TestScrapeExposesEveryMetricWithItsLabels(t *testing.T) {
 	observer.RunnerExited(true)
 	observer.RunnerExited(false)
 	observer.ListenerRestarted()
+	observer.OrphanDeleted()
 
 	got := scrape(t, r)
 
@@ -90,6 +91,7 @@ func TestScrapeExposesEveryMetricWithItsLabels(t *testing.T) {
 		`sbx_gha_runner_exits_total{pool="linux",took_job="true"} 1`,
 		`sbx_gha_runner_exits_total{pool="linux",took_job="false"} 1`,
 		`sbx_gha_listener_restarts_total{pool="linux"} 1`,
+		`sbx_gha_orphans_deleted_total{pool="linux"} 1`,
 		`sbx_gha_runner_start_duration_seconds_count{pool="linux"} 1`,
 	)
 	if !strings.Contains(got, "go_goroutines ") || !strings.Contains(got, "process_start_time_seconds ") {
@@ -106,6 +108,7 @@ func TestEverySeriesIsPresentBeforeAnyEvent(t *testing.T) {
 		`sbx_gha_runner_exits_total{pool="linux",took_job="true"} 0`,
 		`sbx_gha_runner_exits_total{pool="linux",took_job="false"} 0`,
 		`sbx_gha_listener_restarts_total{pool="linux"} 0`,
+		`sbx_gha_orphans_deleted_total{pool="linux"} 0`,
 		`sbx_gha_runner_start_duration_seconds_count{pool="linux"} 0`,
 		`sbx_gha_pool_listening{pool="linux"} 0`,
 	)

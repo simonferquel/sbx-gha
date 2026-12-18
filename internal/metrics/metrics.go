@@ -29,6 +29,7 @@ type Registry struct {
 	startDuration *prometheus.HistogramVec
 	exits         *prometheus.CounterVec
 	restarts      *prometheus.CounterVec
+	orphans       *prometheus.CounterVec
 }
 
 // startDurationBuckets cover a start from a few seconds to the default start timeout of 10 minutes.
@@ -56,6 +57,10 @@ func New(version, commit string) *Registry {
 			Name: "sbx_gha_listener_restarts_total",
 			Help: "Times the message listener of a pool stopped and was restarted.",
 		}, []string{"pool"}),
+		orphans: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "sbx_gha_orphans_deleted_total",
+			Help: "Sandboxes that no runner of the pool tracked and that the orphan cleanup deleted.",
+		}, []string{"pool"}),
 	}
 	buildInfo := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name:        "sbx_gha_build_info",
@@ -66,7 +71,7 @@ func New(version, commit string) *Registry {
 	r.registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		buildInfo, r.pools, r.starts, r.startDuration, r.exits, r.restarts,
+		buildInfo, r.pools, r.starts, r.startDuration, r.exits, r.restarts, r.orphans,
 	)
 	return r
 }
@@ -86,6 +91,7 @@ func (r *Registry) AddPool(pool config.Pool, source PoolSource) *PoolMetrics {
 		exitedWithJob:  r.exits.WithLabelValues(pool.Name, "true"),
 		exitedWithout:  r.exits.WithLabelValues(pool.Name, "false"),
 		restarts:       r.restarts.WithLabelValues(pool.Name),
+		orphans:        r.orphans.WithLabelValues(pool.Name),
 	}
 	return m
 }
@@ -96,6 +102,7 @@ type PoolMetrics struct {
 	startDuration                prometheus.Observer
 	exitedWithJob, exitedWithout prometheus.Counter
 	restarts                     prometheus.Counter
+	orphans                      prometheus.Counter
 }
 
 var _ scaler.Observer = (*PoolMetrics)(nil)
@@ -117,6 +124,9 @@ func (m *PoolMetrics) RunnerExited(tookJob bool) {
 
 // ListenerRestarted counts the restart of the pool's message listener.
 func (m *PoolMetrics) ListenerRestarted() { m.restarts.Inc() }
+
+// OrphanDeleted counts a sandbox deleted by the orphan cleanup.
+func (m *PoolMetrics) OrphanDeleted() { m.orphans.Inc() }
 
 // poolCollector reads the pools when the metrics are scraped, so the gauges are never stale.
 type poolCollector struct {

@@ -117,6 +117,7 @@ func (s *supervisor) deleteOrphans(ctx context.Context) {
 			continue
 		}
 		if s.discard(ctx, runner, registration) {
+			s.metrics.OrphanDeleted()
 			s.logger.Info("deleted orphan sandbox", "runner", runner.Name, "sandbox", runner.EnvironmentID, "age", age.Round(time.Second))
 		}
 	}

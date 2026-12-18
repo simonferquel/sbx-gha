@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -488,6 +489,76 @@ func TestRunNeverGivesUpOnAFailingListing(t *testing.T) {
 		}
 		if calls := h.existingListCalls(); calls < 10 {
 			t.Fatalf("%d listings in 10 minutes, want the retries to go on", calls)
+		}
+	})
+}
+
+func TestReadyzStaysUnavailableWhileAdoptionKeepsFailing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.sandboxes.listFailures = 2
+		_, get := h.serveOnPipe()
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+
+		status, body := get("/readyz")
+		if status != http.StatusServiceUnavailable || !slices.Equal(notListening(body), []string{"linux"}) {
+			t.Fatalf("during the adoption retries: /readyz = %d %q, want 503 naming the pool", status, body)
+		}
+		_, exposition := get("/metrics")
+		if !strings.Contains(exposition, `sbx_gha_listener_restarts_total{pool="linux"} 1`+"\n") {
+			t.Errorf("the failed adoption attempt did not count as a restart:\n%s", exposition)
+		}
+
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if status, body := get("/readyz"); status != http.StatusOK {
+			t.Fatalf("once adopted and listening: /readyz = %d %q, want 200", status, body)
+		}
+	})
+}
+
+func TestAdoptedRunnersAreCountedAndTheirExitIsObserved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		h.addSandbox("linux", "linux-0000aaaa", time.Hour, true)
+		h.register("linux-0000aaaa", 41)
+		h.waitBlocker = make(chan struct{})
+		_, get := h.serveOnPipe()
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+
+		_, exposition := get("/metrics")
+		if !strings.Contains(exposition, `sbx_gha_pool_runners{pool="linux",state="idle"} 1`+"\n") {
+			t.Errorf("the adopted runner is not counted as idle:\n%s", exposition)
+		}
+
+		close(h.waitBlocker)
+		synctest.Wait()
+		_, exposition = get("/metrics")
+		if !strings.Contains(exposition, `sbx_gha_runner_exits_total{pool="linux",took_job="false"} 1`+"\n") {
+			t.Errorf("the exit of the adopted runner was not observed:\n%s", exposition)
+		}
+	})
+}
+
+func TestOrphanDeletionsAreCounted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(4, testPool("linux", 0))
+		_, get := h.serveOnPipe()
+		stop := h.start()
+		defer stop()
+		synctest.Wait()
+		h.addSandbox("linux", "linux-0000aaaa", 20*time.Minute, true)
+
+		time.Sleep(orphanCleanupInterval + time.Second)
+		synctest.Wait()
+
+		_, exposition := get("/metrics")
+		if !strings.Contains(exposition, `sbx_gha_orphans_deleted_total{pool="linux"} 1`+"\n") {
+			t.Errorf("the orphan deletion was not counted:\n%s", exposition)
 		}
 	})
 }
