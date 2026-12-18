@@ -290,7 +290,7 @@ func runRestartScenario(ctx context.Context, t *testing.T, h *harness, binary st
 	warm, scaleSetID := warmRunnerLeftByController(ctx, t, h, binary, configPath, address)
 	second := adoptWarmRunner(ctx, t, h, binary, configPath, address, warm, scaleSetID)
 
-	jobs, err := h.runJobs(ctx, h.pool+"-restart")
+	jobs, err := h.runJobs(ctx, false, h.pool+"-restart")
 	if err != nil {
 		t.Fatal(err)
 	}

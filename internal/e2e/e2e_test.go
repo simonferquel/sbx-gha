@@ -284,16 +284,31 @@ func writeConfig(t *testing.T, pool string, settings controllerSettings) string 
 	return path
 }
 
+// actionSteps are the steps of the job workflow that use actions and run when the job is dispatched with them.
+var actionSteps = []string{
+	"Check out the repository",
+	"Show the checkout",
+	"Set up Go",
+	"Run Go",
+	"Cache a directory",
+	"Write the probe files",
+	"Post Cache a directory",
+	"Upload an artifact",
+	"Run a container action",
+}
+
 type finishedJob struct {
 	run         workflowRun
 	runnerName  string
 	completedAt time.Time
+	steps       []JobStep
 }
 
 // runJobs dispatches one job per marker at the same time and waits for all of them to complete successfully.
-func (h *harness) runJobs(ctx context.Context, markers ...string) ([]finishedJob, error) {
+// With withActions the jobs also run the steps that use actions.
+func (h *harness) runJobs(ctx context.Context, withActions bool, markers ...string) ([]finishedJob, error) {
 	for _, marker := range markers {
-		if err := h.github.dispatch(ctx, h.pool, marker); err != nil {
+		if err := h.github.dispatch(ctx, h.pool, marker, withActions); err != nil {
 			return nil, err
 		}
 		h.t.Logf("dispatched a job with marker %s", marker)
@@ -311,6 +326,9 @@ func (h *harness) runJobs(ctx context.Context, markers ...string) ([]finishedJob
 		if err != nil {
 			return nil, err
 		}
+		if withActions {
+			h.logSteps(jobs)
+		}
 		if run.Conclusion != "success" {
 			h.logFailedJobs(ctx, run, jobs)
 			return nil, fmt.Errorf("workflow run %d (%s) concluded %q", run.ID, marker, run.Conclusion)
@@ -318,10 +336,18 @@ func (h *harness) runJobs(ctx context.Context, markers ...string) ([]finishedJob
 		if len(jobs) != 1 {
 			return nil, fmt.Errorf("workflow run %d has %d jobs, want 1", run.ID, len(jobs))
 		}
-		finished = append(finished, finishedJob{run: run, runnerName: jobs[0].RunnerName, completedAt: completedAt})
+		finished = append(finished, finishedJob{run: run, runnerName: jobs[0].RunnerName, completedAt: completedAt, steps: jobs[0].Steps})
 		h.t.Logf("workflow run %d (%s) succeeded on runner %s", run.ID, marker, jobs[0].RunnerName)
 	}
 	return finished, nil
+}
+
+func (h *harness) logSteps(jobs []workflowJob) {
+	for _, job := range jobs {
+		for _, step := range job.Steps {
+			h.t.Logf("job %s: step %q: %s", job.Name, step.Name, step.Conclusion)
+		}
+	}
 }
 
 func (h *harness) awaitRun(ctx context.Context, marker string) (workflowRun, error) {
@@ -473,9 +499,12 @@ func TestEndToEnd(t *testing.T) {
 	if !t.Run("one job", func(t *testing.T) {
 		h := h.in(t)
 		offset := ctl.events.len()
-		jobs, err := h.runJobs(ctx, h.pool+"-single")
+		jobs, err := h.runJobs(ctx, true, h.pool+"-single")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if err := CheckSteps(jobs[0].steps, actionSteps); err != nil {
+			t.Error(err)
 		}
 		checkRunners(t, ctl, offset, jobs)
 		h.checkRunnersGone(ctx, ctl, offset, jobs)
@@ -487,7 +516,7 @@ func TestEndToEnd(t *testing.T) {
 	if !t.Run("two jobs at once", func(t *testing.T) {
 		h := h.in(t)
 		offset := ctl.events.len()
-		jobs, err := h.runJobs(ctx, h.pool+"-pair-1", h.pool+"-pair-2")
+		jobs, err := h.runJobs(ctx, false, h.pool+"-pair-1", h.pool+"-pair-2")
 		if err != nil {
 			t.Fatal(err)
 		}
