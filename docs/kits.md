@@ -126,7 +126,8 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
   read in the logs of the job in the private test repository (the public CI log shows them only when a job fails):
   in the job the user was `agent` in the groups `sudo` and `docker`, `docker run --rm hello-world` pulled and ran the image,
   `docker build` of a two-line Dockerfile (`FROM busybox`, `RUN echo built`) succeeded, and `sudo -n true`
-  succeeded. Two jobs dispatched at the same time ran on two runners in two sandboxes.
+  succeeded. Two jobs dispatched at the same time ran on two runners in two sandboxes. On 2026-12-18 a job also ran on a runner
+  that a second controller had adopted from the first one, which had been stopped.
 - Docker works in the runner kit without any extra kit. A kit that declares `dockerd@1` as required is
   refused at creation with `KIT_ADMISSION_REJECTED`; declared as optional, or not declared, it is accepted.
   Never declare it as required.

@@ -190,6 +190,9 @@ that are still running and deletes the others.
 
 ## Known limits
 
+The adoption of a runner left by a stopped controller, `/readyz` and `/metrics` have been exercised against the real services
+by the [end-to-end test](development.md#end-to-end-test): the adopted runner took a job and the metrics showed it.
+
 - For each pool, at start and every 5 minutes, the controller lists every sandbox of the Docker account,
   because the service has no prefix or label filter. For each sandbox named like a runner of the pool
   that the pool does not already track, it makes one more request, and another for each of those that
@@ -206,6 +209,8 @@ that are still running and deletes the others.
   15 minutes. The same pool name on different GitHub targets is safe, even on one Docker account:
   sandboxes carry a label identifying the GitHub target, and a sandbox without it is never adopted or deleted.
 - Starting a controller soon after another one stopped may find the previous message session still
-  open on the service. This has not been tested; the retry with a delay is the expected recovery.
+  open on the service. The end-to-end test starts a controller right after its predecessor exited (observed on
+  2026-12-18 on one account, [development](development.md#observed-timings)) and the session opened at once, so
+  the stopping controller closes its session; the retry with a delay remains the expected recovery if it does not.
 - The HTTP endpoints have no TLS and no authentication, and `/readyz` reports on the listeners only: it
   does not tell whether sandboxes can be created.

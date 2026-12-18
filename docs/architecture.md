@@ -211,8 +211,8 @@ customization mechanism.
 | Sandbox provisioner | done |
 | Scaler (scale set listener and scaling loop) | done |
 | Controller (`sbx-gha run`: one listener per pool, restart with backoff, shutdown) | done, including adoption of the runners of a previous process, see [operations](operations.md) |
-| Adoption at start and periodic orphan cleanup | done |
+| Adoption at start and periodic orphan cleanup | done; adoption of an idle runner is exercised against the real services by the end-to-end test, the orphan cleanup by unit tests |
 | Further failure handling | not started |
 | Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; jobs run on it through the end-to-end test (shell steps, `docker run`, `docker build`, `sudo`) |
-| End-to-end test ([development](development.md#end-to-end-test)) | done: a real job, and two at once, on sandbox runners; runs on pull requests that touch the code |
+| End-to-end test ([development](development.md#end-to-end-test)) | done: a real job, two at once, and a controller restart whose successor adopts the warm runner and runs a job on it, on sandbox runners; runs on pull requests that touch the code |
 | Observability | done: logs on stderr in text or JSON, `/healthz`, `/readyz` and Prometheus `/metrics` on an optional address, see [operations](operations.md#http-endpoints) |

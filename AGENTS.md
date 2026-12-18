@@ -7,7 +7,7 @@ written in Go and ships as a single binary, `sbx-gha`.
 
 The project is at an early stage: configuration, the pool scaler, the sandbox
 provisioner, the `run` controller and the base runner kit exist, and an
-end-to-end test runs real jobs on them. [docs/architecture.md](docs/architecture.md)
+end-to-end test runs real jobs on them, including after a controller restart. [docs/architecture.md](docs/architecture.md)
 says what is planned and what is implemented.
 
 ## Documentation map
