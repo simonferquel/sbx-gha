@@ -15,10 +15,22 @@ import (
 	"time"
 )
 
+// adoptionFailures are the controller lines that say a runner will not be adopted.
 var adoptionFailures = []string{
 	"deleted a runner left by an earlier controller",
+	"runner has a job, keeping its sandbox",
 	"the registration of a runner belongs to another scale set, leaving it and its sandbox alone",
 	"some existing runners could not be examined, the orphan cleanup takes care of them",
+	"removing the runner registration failed",
+	"deleting the runner sandbox failed",
+}
+
+func refusesToAdopt(event Event, runner string) bool {
+	if !slices.Contains(adoptionFailures, event.Message) {
+		return false
+	}
+	named, hasRunner := event.Attrs["runner"]
+	return !hasRunner || named == runner
 }
 
 // restartSettings keeps one warm runner and serves the HTTP endpoints on a free loopback port.
@@ -208,7 +220,7 @@ func adoptWarmRunner(ctx context.Context, t *testing.T, h *harness, binary, conf
 	}
 	adopted, err := second.waitForEvent(ctx, 0, poolStartTimeout,
 		func(e Event) bool { return e.Message == "runner adopted" && e.Attrs["runner"] == warm },
-		func(e Event) bool { return slices.Contains(adoptionFailures, e.Message) })
+		func(e Event) bool { return refusesToAdopt(e, warm) })
 	if errors.Is(err, errAborted) {
 		t.Fatalf("the second controller did not adopt %s: %q reason=%q error=%q runner=%q",
 			warm, adopted.Message, adopted.Attrs["reason"], adopted.Attrs["error"], adopted.Attrs["runner"])
@@ -240,7 +252,23 @@ func adoptWarmRunner(ctx context.Context, t *testing.T, h *harness, binary, conf
 		poolSeries("sbx_gha_pool_runners", h.pool, 0, "state", "starting"),
 		poolSeries("sbx_gha_pool_listening", h.pool, 1),
 		poolSeries("sbx_gha_runner_starts_total", h.pool, 0, "result", "success"))
+	checkHealthAndBuildInfo(ctx, t, address)
 	return second
+}
+
+func checkHealthAndBuildInfo(ctx context.Context, t *testing.T, address string) {
+	t.Helper()
+	if status, _, err := httpGet(ctx, "http://"+address+"/healthz"); err != nil || status != http.StatusOK {
+		t.Errorf("GET /healthz: status %d, error %v, want 200", status, err)
+	}
+	samples, err := scrape(ctx, address)
+	if err != nil {
+		t.Errorf("%v", err)
+		return
+	}
+	if !slices.ContainsFunc(samples, func(s Sample) bool { return s.Name == "sbx_gha_build_info" && s.Value == 1 }) {
+		t.Errorf("/metrics has no series sbx_gha_build_info with value 1")
+	}
 }
 
 func countEvents(events []Event, match func(Event) bool) int {

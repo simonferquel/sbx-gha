@@ -118,17 +118,22 @@ and a `jobTimeout` of 10 minutes:
    (`minRunners: 1`) and serves the HTTP endpoints on a free loopback port:
    - A first controller is started, and the test waits for its warm runner to be started, to be online and idle on
      GitHub, and for `/readyz` to answer 200. The controller is stopped with SIGTERM, which must exit with code 0, and the
-     sandbox of the warm runner must still exist.
+     sandbox of the warm runner must still exist. While it runs, `/metrics` must already show one idle runner and the pool listening.
    - A second controller is started on the same configuration. It must use the same scale set, log `runner adopted` for
-     exactly that runner (the test fails at once on the lines that say a runner was deleted or left alone), answer 200
+     exactly that runner (the test fails at once on the lines that say this runner was deleted, kept because it has a job,
+     left alone because it belongs to another scale set, or could not be examined or removed), answer 200
      on `/readyz`, and start no runner during the 60 seconds that follow. `/metrics`, read as plain
-     text, must show one idle runner, none starting, the pool listening and no successful runner start.
+     text, must show one idle runner, none starting, the pool listening, no successful runner start and a
+     `sbx_gha_build_info` series with value 1, and `/healthz` must answer 200.
    - A job is dispatched and must succeed on the adopted runner. Its sandbox must be gone soon after, and the second
      controller must have started exactly one other runner, the only sandbox of the pool 60 seconds after the job
      completed. `/metrics` must show one runner exit that took a job, one idle runner and one successful start.
    - The second controller is stopped with SIGTERM and must exit with code 0. The cleanup, which runs
      afterwards, removes the replacement runner and then checks that no sandbox, runner registration or scale set
      of the pool is left.
+
+The test does not cover a controller that is killed instead of stopped, several pools, the orphan cleanup on the real
+services (only the adoption at start) or the time limit of an adopted runner.
 
 The workflow that actually runs is `job.yml` on the `main` branch of the end-to-end repository, which is private.
 `internal/e2e/testdata/job.yml` is a copy for reviewers; nothing enforces that the two are identical, so update both
