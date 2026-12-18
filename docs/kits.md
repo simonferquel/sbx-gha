@@ -149,6 +149,9 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
 ## Not yet verified
 
 - Architectures other than amd64.
+- Whether the bundled Node runtime of the runner trusts a proxy CA on an account that intercepts TLS (a restrictive
+  network policy): the JavaScript actions of the end-to-end job made HTTPS requests successfully, but on an account whose
+  network policy is open and where no TLS interception was observed.
 - Job-level `container:`, `services:`, composite and reusable workflows, a cache restored by a later run,
   and long jobs: the end-to-end job does not use them.
 - Whether processes the controller starts in the sandbox inherit the image's `ENV` (the Go example relies on it for `PATH`).

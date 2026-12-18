@@ -68,10 +68,12 @@ jobs:
           key: sbx-gha-e2e-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Write the probe files
         if: inputs.with_actions
+        env:
+          MARKER: ${{ inputs.marker }}
         run: |
           mkdir -p "$RUNNER_TEMP/cache-probe"
           echo cached > "$RUNNER_TEMP/cache-probe/probe.txt"
-          echo "${{ inputs.marker }}" > "$RUNNER_TEMP/artifact-probe.txt"
+          echo "$MARKER" > "$RUNNER_TEMP/artifact-probe.txt"
       - name: Upload an artifact
         if: inputs.with_actions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -175,8 +175,6 @@ Observed on 2026-12-18 in the run of the first version with the steps that use a
 the whole test took 358 seconds. The one-job scenario took 109 seconds, the two-jobs scenario 91 and the restart scenario 154.
 The job of the one-job scenario ran for 22 seconds, of which the steps that use actions took about 11.
 
-The paragraph below is from the run of the first version of the restart scenario.
-
 Observed on 2026-12-18 on one Docker cloud account, in the run of the first version of the restart scenario, not guarantees:
 the whole test took 342 seconds and the workflow 6 minutes 24 seconds. The one-job scenario took 89 seconds, the two-jobs scenario 92 and the
 restart scenario 156. In the restart scenario the first controller had its warm runner started 8 seconds after the pool
