@@ -99,6 +99,11 @@ Adoption and orphan cleanup log these lines, each with the pool name:
 
 ## HTTP endpoints
 
+On 2026-12-18, in one run of the [end-to-end test](development.md#end-to-end-test) on one Docker account, a second
+controller adopted the idle runner a stopped controller had left, `/healthz`, `/readyz` and `/metrics` answered and
+showed it, and the runner took a job. That run did not cover a controller that is killed instead of stopped, several pools,
+the orphan cleanup, or the time limit of an adopted runner; see [what the test covers](development.md#end-to-end-test).
+
 When `controller.listenAddress` is set in the [configuration](configuration.md), the controller serves
 these endpoints on that address; when it is absent, no HTTP server is started. The server speaks plain
 HTTP with no authentication, so bind a loopback address or an address of a private network, and never
@@ -206,6 +211,8 @@ that are still running and deletes the others.
   15 minutes. The same pool name on different GitHub targets is safe, even on one Docker account:
   sandboxes carry a label identifying the GitHub target, and a sandbox without it is never adopted or deleted.
 - Starting a controller soon after another one stopped may find the previous message session still
-  open on the service. This has not been tested; the retry with a delay is the expected recovery.
+  open on the service. On 2026-12-18, in one run of the end-to-end test on one account, a controller started right
+  after its predecessor exited opened its session at once ([development](development.md#observed-timings)); the retry
+  with a delay remains the expected recovery if it does not.
 - The HTTP endpoints have no TLS and no authentication, and `/readyz` reports on the listeners only: it
   does not tell whether sandboxes can be created.

@@ -9,7 +9,7 @@ kits.
 
 Early. The configuration, the pool scaler, the sandbox provisioner, the `sbx-gha run` controller
 (with health and metrics endpoints) and the base runner kit exist. An end-to-end test runs real GitHub
-Actions jobs on sandbox runners; see the implementation status table in the architecture page.
+Actions jobs on sandbox runners, including after a controller restart; see the implementation status table in the architecture page.
 
 ## Documentation
 

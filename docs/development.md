@@ -114,19 +114,41 @@ and a `jobTimeout` of 10 minutes:
 4. Dispatches two jobs at once and requires two successful runs on two distinct runners, with the same
    sandbox checks.
 5. Sends SIGTERM and requires exit code 0 within 60 seconds.
+6. Runs the restart scenario, with the same pool and a configuration that keeps one warm runner
+   (`minRunners: 1`) and serves the HTTP endpoints on a free loopback port:
+   - A first controller is started, and the test waits for its warm runner to be started, to be online and idle on
+     GitHub, and for `/readyz` to answer 200. The controller is stopped with SIGTERM, which must exit with code 0, and the
+     sandbox of the warm runner must still exist. While it runs, `/metrics` must already show one idle runner and the pool listening.
+   - A second controller is started on the same configuration. It must use the same scale set, log `runner adopted` for
+     exactly that runner (the test fails at once on the lines that say this runner was deleted, kept because it has a job,
+     left alone because it belongs to another scale set, or could not be examined or removed), answer 200
+     on `/readyz`, and start no runner during the 60 seconds that follow. `/metrics`, read as plain
+     text, must show one idle runner, none starting, the pool listening, no successful runner start and a
+     `sbx_gha_build_info` series with value 1, and `/healthz` must answer 200.
+   - A job is dispatched and must succeed on the adopted runner. Its sandbox must be gone soon after, and the second
+     controller must have started exactly one other runner, the only sandbox of the pool 60 seconds after the job
+     completed. `/metrics` must show one runner exit that took a job, one idle runner and one successful start.
+   - The second controller is stopped with SIGTERM and must exit with code 0. The cleanup, which runs
+     afterwards, removes the replacement runner and then checks that no sandbox, runner registration or scale set
+     of the pool is left.
+
+The test does not cover a controller that is killed instead of stopped, several pools, the orphan cleanup on the real
+services (only the adoption at start) or the time limit of an adopted runner.
 
 The workflow that actually runs is `job.yml` on the `main` branch of the end-to-end repository, which is private.
 `internal/e2e/testdata/job.yml` is a copy for reviewers; nothing enforces that the two are identical, so update both
 together.
 
-The second scenario and the SIGTERM check run only when the first scenario passed. When a job fails, the last 60 lines of its
+Each scenario runs only when the one before passed, and the restart scenario also needs the first controller to have exited
+with code 0. When a job fails, the last 60 lines of its
 log, read from the private end-to-end repository, are printed in the test log, which is public in CI.
 
 ### Guard rails
 
 - At most 2 runners and sandboxes of a run alive at once, all of size `small`, each with the 10 minute sandbox time limit.
   The test has a budget of 10 minutes, followed by at most 1 minute of shutdown and 2 of cleanup, inside the `go test` timeout of 14 minutes
-  (a timeout panic runs no cleanup); the workflow step is limited to 15.
+  (a timeout panic runs no cleanup); the workflow step is limited to 15. The three controllers of the test run one after
+  the other on the same pool, never two at once, and the restart scenario serves HTTP on a loopback address only.
 - The only GitHub repository the test registers runners on, or creates a scale set on, is the end-to-end repository.
 - The Docker account has many other sandboxes. The test deletes a sandbox only when its display name is the pool name
   of the run followed by a dash and 8 hexadecimal characters and, after a refresh, its label `sbx-gha-pool` is the
@@ -136,6 +158,16 @@ log, read from the private end-to-end repository, are printed in the test log, w
   The controller never deletes a scale set, so the test must.
 - Logs are public in CI. The controller redacts the three credentials, the test logs no environment, header or request
   dump, and the job prints nothing secret. The secrets reach only the steps that need them.
+
+### Observed timings
+
+Observed on 2026-12-18 on one Docker cloud account, in the run of the first version of the restart scenario, not guarantees:
+the whole test took 342 seconds and the workflow 6 minutes 24 seconds. The one-job scenario took 89 seconds, the two-jobs scenario 92 and the
+restart scenario 156. In the restart scenario the first controller had its warm runner started 8 seconds after the pool
+started, and the second controller, started right after the first one exited, had adopted that runner 2 seconds after the pool
+started and was ready 3 seconds after it started, with no failed attempt to open the message session. The job
+ran on the adopted runner. The second controller started its replacement runner when the job was assigned, about 10 seconds before the job
+completed, not after it, so the replacement and the adopted runner were alive together for a few seconds.
 
 ### Running it by hand
 

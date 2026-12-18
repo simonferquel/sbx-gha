@@ -160,12 +160,16 @@ func (h *harness) removeRunners(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
-func (h *harness) deleteScaleSet(ctx context.Context) error {
-	client, err := scaleset.NewClientWithPersonalAccessToken(scaleset.NewClientWithPersonalAccessTokenConfig{
+func (h *harness) scaleSetClient() (*scaleset.Client, error) {
+	return scaleset.NewClientWithPersonalAccessToken(scaleset.NewClientWithPersonalAccessTokenConfig{
 		GitHubConfigURL:     e2eRepoURL,
 		PersonalAccessToken: h.creds.githubToken,
 		SystemInfo:          scaleset.SystemInfo{System: "sbx-gha", Subsystem: "e2e-test"},
 	})
+}
+
+func (h *harness) deleteScaleSet(ctx context.Context) error {
+	client, err := h.scaleSetClient()
 	if err != nil {
 		return fmt.Errorf("cleanup: scale set client: %w", err)
 	}
@@ -188,7 +192,53 @@ func (h *harness) runCleanup() {
 	defer cancel()
 	if err := h.cleanup(ctx); err != nil {
 		h.t.Errorf("%v", err)
+		return
 	}
+	if left := h.leftovers(ctx); len(left) > 0 {
+		h.t.Errorf("cleanup left resources of the pool: %s", strings.Join(left, "; "))
+	}
+}
+
+// leftovers describes what is still there of the pool: sandboxes, runner registrations and the scale set.
+// The service can take a moment to report a deleted sandbox, so the sandboxes are read until they are gone.
+func (h *harness) leftovers(ctx context.Context) []string {
+	var left []string
+	for {
+		names, err := h.sandboxes.names(ctx)
+		if err != nil {
+			left = append(left, fmt.Sprintf("sandboxes could not be listed: %v", err))
+			break
+		}
+		if len(names) == 0 {
+			break
+		}
+		if !pause(ctx, sandboxPollPeriod) {
+			left = append(left, fmt.Sprintf("sandboxes %v", names))
+			break
+		}
+	}
+	runners, err := h.github.listRunners(ctx)
+	if err != nil {
+		left = append(left, fmt.Sprintf("runners could not be listed: %v", err))
+	}
+	pattern := h.runnerNamePattern()
+	for _, runner := range runners {
+		if pattern.MatchString(runner.Name) {
+			left = append(left, "runner "+runner.Name)
+		}
+	}
+	client, err := h.scaleSetClient()
+	if err != nil {
+		return append(left, fmt.Sprintf("scale set client: %v", err))
+	}
+	found, err := client.GetRunnerScaleSet(ctx, defaultRunnerGroup, h.pool)
+	if err != nil {
+		return append(left, fmt.Sprintf("scale set could not be looked up: %v", err))
+	}
+	if found != nil {
+		left = append(left, fmt.Sprintf("scale set %s (%d)", h.pool, found.ID))
+	}
+	return left
 }
 
 func controllerBinary(t *testing.T) string {
@@ -204,19 +254,29 @@ func controllerBinary(t *testing.T) string {
 	return path
 }
 
-func writeConfig(t *testing.T, pool string) string {
+// controllerSettings are the parts of the configuration that differ between scenarios.
+type controllerSettings struct {
+	minRunners    int
+	listenAddress string
+}
+
+func writeConfig(t *testing.T, pool string, settings controllerSettings) string {
 	t.Helper()
+	controllerSection := ""
+	if settings.listenAddress != "" {
+		controllerSection = fmt.Sprintf("controller:\n  listenAddress: %s\n", settings.listenAddress)
+	}
 	content := fmt.Sprintf(`github:
   url: %s
-pools:
+%spools:
   - name: %s
     kits:
       - %s
     size: small
-    minRunners: 0
+    minRunners: %d
     maxRunners: 2
     jobTimeout: 10m
-`, e2eRepoURL, pool, runnerKit)
+`, e2eRepoURL, controllerSection, pool, runnerKit, settings.minRunners)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("writing the configuration: %v", err)
@@ -397,21 +457,16 @@ func (h *harness) waitSandboxGone(ctx context.Context, name string, timeout time
 func TestEndToEnd(t *testing.T) {
 	h := newHarness(t, false)
 	binary := controllerBinary(t)
-	configPath := writeConfig(t, h.pool)
+	configPath := writeConfig(t, h.pool, controllerSettings{})
 	t.Cleanup(h.runCleanup)
 
 	ctx, cancel := context.WithTimeout(t.Context(), testBudget)
 	defer cancel()
 
 	ctl := startController(t, binary, configPath)
-	started, err := ctl.waitForEvent(ctx, 0, poolStartTimeout,
-		func(e Event) bool { return e.Message == "pool started" && e.Attrs["pool"] == h.pool },
-		func(e Event) bool { return e.Message == "pool listener stopped, restarting" })
-	if errors.Is(err, errAborted) {
-		t.Fatalf("the pool did not start, the listener stopped: %s", started.Attrs["error"])
-	}
+	started, err := awaitPoolStarted(ctx, ctl, h.pool)
 	if err != nil {
-		t.Fatalf("the pool did not start: %v", err)
+		t.Fatal(err)
 	}
 	t.Logf("the pool started with scale set %s", started.Attrs["scaleSetID"])
 
@@ -444,8 +499,12 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	if err := ctl.stop(shutdownTimeout); err != nil {
-		t.Errorf("shutting down the controller: %v", err)
+		t.Fatalf("shutting down the controller: %v", err)
 	}
+
+	t.Run("restart", func(t *testing.T) {
+		runRestartScenario(ctx, t, h.in(t), binary)
+	})
 }
 
 func TestEndToEndCleanup(t *testing.T) {
