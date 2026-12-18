@@ -42,7 +42,7 @@ type GitHub struct {
 	// Organization, repository or enterprise URL, for example https://github.com/my-org.
 	// It must be an absolute https URL with a path.
 	URL string `yaml:"url" doc:"required"`
-	// Authenticates as a GitHub App. When absent, a personal access token is used, which is meant for development.
+	// Authenticates as a GitHub App. When absent, a personal access token is used, read from SBX_GHA_GITHUB_TOKEN.
 	App *GitHubApp `yaml:"app"`
 }
 

@@ -193,7 +193,7 @@ func TestExampleConfigIsValid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(cfg.Pools) != 2 || cfg.GitHub.App == nil || cfg.Pools[0].Kits[1].Args["version"] != "1.27" {
-		t.Errorf("example decoded as %+v, want two pools, an app and a kit with arguments", cfg)
+	if len(cfg.Pools) != 2 || cfg.GitHub.App != nil || cfg.Pools[0].Kits[1].Args["version"] != "1.27" {
+		t.Errorf("example decoded as %+v, want two pools, no app and a kit with arguments", cfg)
 	}
 }

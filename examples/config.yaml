@@ -1,16 +1,21 @@
-# Complete example of an sbx-gha configuration.
+# Complete example of an sbx-gha configuration: it shows every option, so read it as a menu.
+# For a first setup, use the smaller file in docs/quickstart.md.
 # Check a file with: sbx-gha config validate --config examples/config.yaml
 # Every field is documented in docs/configuration.md.
 
 github:
-  # Organization, repository or enterprise URL.
-  url: https://github.com/my-org
-  # Authenticate as a GitHub App. Leave this block out to use a personal access token (development only).
-  app:
-    clientID: Iv23abc
-    installationID: 123456
-    # Path of the private key file; the key itself never goes in this file.
-    privateKeyFile: /secrets/app.pem
+  # Repository, organization or enterprise URL. A repository is the only target exercised so far.
+  url: https://github.com/my-org/my-repo
+  # Authentication. Without an `app` block, the controller uses the personal access token in the environment
+  # variable SBX_GHA_GITHUB_TOKEN. That is the path exercised so far: a fine-grained token on one repository.
+  #
+  # The alternative is to authenticate as a GitHub App. It is implemented but has not been exercised yet.
+  # Uncomment the block and replace the placeholder values; SBX_GHA_GITHUB_TOKEN is then ignored.
+  # app:
+  #   clientID: Iv23abc
+  #   installationID: 123456
+  #   # Path of the private key file; the key itself never goes in this file.
+  #   privateKeyFile: /secrets/app.pem
 
 controller:
   # Sandboxes being created at the same time, across all pools. Default: 10.
@@ -22,12 +27,14 @@ controller:
 pools:
   # Jobs select this pool with `runs-on: sbx-go`.
   - name: sbx-go
-    # Extra labels, in addition to the pool name.
+    # Extra labels, in addition to the pool name. Only `runs-on: <pool name>` has been exercised.
     labels: [linux, go]
     kits:
-      # Short form: a reference.
-      - docker.io/simonferquel/sbx-gha:runner-1
-      # Long form: a reference and its arguments.
+      # The first entry is the workload kit. Short form: a reference. runner-latest is published;
+      # runner-2.339.1-<short sha> is the immutable form, see docs/kits.md.
+      - docker.io/simonferquel/sbx-gha:runner-latest
+      # Entries after the first are mixin kits. Long form: a reference and its arguments.
+      # Placeholder: this kit does not exist. Replace it with a mixin kit of yours, or delete the entry.
       - ref: docker.io/my-org/go-toolchain:1.27
         args: {version: "1.27"}
     # One of micro, small, medium, large, xl, xxl. Default: the sandbox service default.
@@ -40,6 +47,6 @@ pools:
 
   - name: sbx-small
     kits:
-      - docker.io/simonferquel/sbx-gha:runner-1
+      - docker.io/simonferquel/sbx-gha:runner-latest
     size: small
     maxRunners: 5

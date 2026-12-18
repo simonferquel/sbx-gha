@@ -7,13 +7,19 @@ kits.
 
 ## Status
 
-Early. The configuration, the pool scaler, the sandbox provisioner, the `sbx-gha run` controller
-(with health and metrics endpoints) and the base runner kit exist. An end-to-end test runs real GitHub
-Actions jobs on sandbox runners, including after a controller restart; see the implementation status table in the architecture page.
+Early. It works end to end on one account: a controller (`sbx-gha run`) serving one repository with a
+fine-grained personal access token runs real jobs on sandbox runners, including after a controller
+restart. Organization and enterprise URLs and GitHub Apps are accepted by the configuration but have not been
+run against the real services; the [architecture](docs/architecture.md) page lists what is done and
+what is not.
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md): what sbx-gha is going to do and how
+- [docs/quickstart.md](docs/quickstart.md): from nothing to a job running on a sandbox runner, for one repository
+- [docs/operations.md](docs/operations.md): running the controller, logs, metrics, troubleshooting, known limits
+- [docs/configuration.md](docs/configuration.md): reference of the configuration file
+- [docs/kits.md](docs/kits.md): the base runner kit and how to customize it
+- [docs/architecture.md](docs/architecture.md): how sbx-gha works and what is implemented
 - [docs/development.md](docs/development.md): building, testing and contributing
 - [AGENTS.md](AGENTS.md): entry point for contributors, human or agent
 

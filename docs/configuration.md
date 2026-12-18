@@ -27,7 +27,7 @@ The GitHub account the runners serve.
 | Field | Type | Required or default | Description |
 |-------|------|---------------------|-------------|
 | `url` | string | required | Organization, repository or enterprise URL, for example https://github.com/my-org. It must be an absolute https URL with a path. |
-| `app` | object | optional | Authenticates as a GitHub App. When absent, a personal access token is used, which is meant for development. |
+| `app` | object | optional | Authenticates as a GitHub App. When absent, a personal access token is used, read from SBX_GHA_GITHUB_TOKEN. |
 
 ## `github.app`
 
