@@ -111,7 +111,7 @@ A healthy start logs one line per pool, after the scale set was found or created
 level=INFO msg="pool started" pool=sbx-quickstart scaleSetID=<id> minRunners=0 maxRunners=2
 ```
 
-Nothing else is logged while no job is queued. If this line does not appear and
+At the default log level the controller logs nothing more while no job is queued. If this line does not appear and
 `pool listener stopped, restarting` repeats instead, the error at the end of that line says why; a
 token GitHub rejects shows `Bad credentials`, and the retry delay doubles up to one minute. Wrong
 Docker credentials are only noticed when the first runner starts, see
