@@ -41,11 +41,12 @@ type workflowRun struct {
 }
 
 type workflowJob struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	RunnerName string `json:"runner_name"`
+	ID         int64     `json:"id"`
+	Name       string    `json:"name"`
+	Status     string    `json:"status"`
+	Conclusion string    `json:"conclusion"`
+	RunnerName string    `json:"runner_name"`
+	Steps      []JobStep `json:"steps"`
 }
 
 type repoRunner struct {
@@ -108,8 +109,12 @@ func urlErrorWithoutURL(err error) error {
 	return err
 }
 
-func (g *githubAPI) dispatch(ctx context.Context, runner, marker string) error {
-	body := map[string]any{"ref": "main", "inputs": map[string]string{"runner": runner, "marker": marker}}
+func (g *githubAPI) dispatch(ctx context.Context, runner, marker string, withActions bool) error {
+	inputs := map[string]string{"runner": runner, "marker": marker}
+	if withActions {
+		inputs["with_actions"] = "true"
+	}
+	body := map[string]any{"ref": "main", "inputs": inputs}
 	return g.do(ctx, http.MethodPost, g.repoPath("/actions/workflows/%s/dispatches", jobWorkflow), body, nil)
 }
 

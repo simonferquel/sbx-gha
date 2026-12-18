@@ -108,7 +108,13 @@ and a `jobTimeout` of 10 minutes:
 2. Dispatches the workflow `job.yml` of the end-to-end repository with the pool name as `runs-on` and a unique
    run name, finds the run by that name and waits for it, at most 8 minutes. The job prints `uname -a`,
    `id` and the runner name, runs `docker run --rm hello-world` and `docker build`, and calls `sudo -n true`.
-   The run must conclude with `success`.
+   The run must conclude with `success`. This first job is dispatched with the input `with_actions`, which adds
+   steps that use actions: `actions/checkout` of the end-to-end repository with the job's `GITHUB_TOKEN`, then a
+   shell step that checks a file is there; `actions/setup-go` with a fixed Go version, then `go version`;
+   `actions/cache` on a small directory with a key unique to the run; `actions/upload-artifact` of one small
+   file kept for one day; and a container action (`docker://alpine`, pinned by digest) running `uname -m`. The test
+   reads the steps of the job from the GitHub API and requires each of them, and the post step of the cache,
+   to be present with the conclusion `success`: a skipped or missing step fails the test.
 3. Requires exactly one runner to have been started for the job, the one the job ran on, its sandbox to be
    gone soon after, and no sandbox of the pool to remain 60 seconds after the job completed.
 4. Dispatches two jobs at once and requires two successful runs on two distinct runners, with the same
@@ -133,11 +139,15 @@ and a `jobTimeout` of 10 minutes:
      of the pool is left.
 
 The test does not cover a controller that is killed instead of stopped, several pools, the orphan cleanup on the real
-services (only the adoption at start) or the time limit of an adopted runner.
+services (only the adoption at start), the time limit of an adopted runner, job-level `container:`, `services:`,
+composite or reusable workflows, arm64, long jobs, a cache restored by a later run, or a restrictive network policy.
+Each run leaves one cache entry and one artifact of one day in the end-to-end repository; the cleanup does not delete them.
 
 The workflow that actually runs is `job.yml` on the `main` branch of the end-to-end repository, which is private.
 `internal/e2e/testdata/job.yml` is a copy for reviewers; nothing enforces that the two are identical, so update both
-together.
+together. The other scenarios dispatch without
+`with_actions`, which defaults to false, so a change to `job.yml` there must keep accepting a dispatch without it: push
+it to the end-to-end repository first, in a form that still works with the test on `main`, then change the test.
 
 Each scenario runs only when the one before passed, and the restart scenario also needs the first controller to have exited
 with code 0. When a job fails, the last 60 lines of its
@@ -160,6 +170,10 @@ log, read from the private end-to-end repository, are printed in the test log, w
   dump, and the job prints nothing secret. The secrets reach only the steps that need them.
 
 ### Observed timings
+
+Observed on 2026-12-18 in the run of the first version with the steps that use actions, on one Docker cloud account:
+the whole test took 358 seconds. The one-job scenario took 109 seconds, the two-jobs scenario 91 and the restart scenario 154.
+The job of the one-job scenario ran for 22 seconds, of which the steps that use actions took about 11.
 
 Observed on 2026-12-18 on one Docker cloud account, in the run of the first version of the restart scenario, not guarantees:
 the whole test took 342 seconds and the workflow 6 minutes 24 seconds. The one-job scenario took 89 seconds, the two-jobs scenario 92 and the

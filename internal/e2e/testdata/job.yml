@@ -11,10 +11,16 @@ on:
         description: A unique string the end-to-end test uses to find this run
         required: true
         type: string
+      with_actions:
+        description: Also run the steps that use actions
+        required: false
+        default: false
+        type: boolean
 
 run-name: ${{ inputs.marker }}
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   job:
@@ -35,3 +41,49 @@ jobs:
           docker build "$RUNNER_TEMP/probe"
       - name: Use passwordless sudo
         run: sudo -n true
+      - name: Check out the repository
+        if: inputs.with_actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show the checkout
+        if: inputs.with_actions
+        run: |
+          test -f .github/workflows/job.yml
+          git log -1 --oneline
+      - name: Set up Go
+        if: inputs.with_actions
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.3
+          cache: false
+      - name: Run Go
+        if: inputs.with_actions
+        run: go version
+      - name: Cache a directory
+        if: inputs.with_actions
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cache-probe
+          key: sbx-gha-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Write the probe files
+        if: inputs.with_actions
+        env:
+          MARKER: ${{ inputs.marker }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/cache-probe"
+          echo cached > "$RUNNER_TEMP/cache-probe/probe.txt"
+          echo "$MARKER" > "$RUNNER_TEMP/artifact-probe.txt"
+      - name: Upload an artifact
+        if: inputs.with_actions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe
+          path: ${{ runner.temp }}/artifact-probe.txt
+          retention-days: 1
+          if-no-files-found: error
+      - name: Run a container action
+        if: inputs.with_actions
+        uses: docker://alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+        with:
+          args: uname -m
