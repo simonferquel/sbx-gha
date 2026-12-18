@@ -58,9 +58,11 @@ controller needs Actions. Organization and enterprise scopes, and GitHub Apps, h
 The controller creates sandboxes on the Docker cloud sandbox service with the user name and personal
 access token, set in `SBX_GHA_DOCKER_USERNAME` and `SBX_GHA_DOCKER_PAT`. Everything that ran so far ran on one
 Docker account. The scopes the token needs are not verified, and nothing else is known about what an account needs
-to create cloud sandboxes. The credentials are first used when the first
-runner starts, so wrong Docker credentials show up as repeated `runner start failed` log lines, not as a
-start-up error. Sandbox operations are polled every 2 seconds to keep the request rate of the fleet
+to create cloud sandboxes. The credentials are first used right after
+`pool started`, when the pool lists the sandboxes of the account to adopt the runners an earlier controller left.
+From the code, not observed: Docker credentials that the service rejects make that listing fail, so the pool logs
+`pool listener stopped, restarting` again and again with an error beginning `adopt existing runners`, `/readyz`
+answers `503`, and no runner starts (see [failures and restarts](#failures-and-restarts)); it is not a start-up error. Sandbox operations are polled every 2 seconds to keep the request rate of the fleet
 well under the 2500 requests per minute the service allows per account.
 
 ## Choosing the pool in a workflow
@@ -124,6 +126,8 @@ provisioner and carry no `pool`.
 - `runner start failed`, a warning with `pool`, `runner` and `error`: a runner could not be started; the pool
   retries after a delay.
 - `idle runner removed`, with `pool` and `runner`: an excess idle runner was deregistered and its sandbox deleted.
+- `runner has a job, keeping it`, with `pool` and `runner`: the pool tried to remove an idle runner and GitHub answered
+  that it has a job, so the runner is now counted busy.
 - A warning `runner exceeded its time limit`, with `runner`, `sandbox` and `time_limit`: the controller deletes the
   sandbox of a runner older than `jobTimeout`.
 
@@ -224,13 +228,14 @@ each long poll with the number of assigned jobs.
 1. **`runs-on` is not the pool name.** It must be exactly the `name` of a pool of the configuration. The controller
    only hears about the jobs assigned to the scale sets of its pools, so a job that targets anything else leaves
    no trace in its logs.
-2. **The pool never started.** Look for the `pool started` line of the pool. If it is missing, or
-   `pool listener stopped, restarting` repeats, the error at the end of the line says why. A token that GitHub rejects
-   gives `Bad credentials` with a 401, and the retry delay doubles from 1 second to 1 minute. `/readyz` answers `503`
-   with the pool name while the pool is not listening.
+2. **The pool never became healthy.** Look for the `pool started` line of the pool, and check that
+   `pool listener stopped, restarting` does not repeat after it. When it does, its `error=` attribute says why. A token
+   that GitHub rejects gives `Bad credentials` with a 401 and no `pool started` line, and the retry delay doubles from 1
+   second to 1 minute (`retryIn=`). From the code, not observed: Docker credentials that the service rejects give
+   `pool started`, then the same warning with an error beginning `adopt existing runners`, and no runner start at all.
+   `/readyz` answers `503` with the pool name while the pool is not listening.
 3. **Runners fail to start.** Look for `runner start failed` warnings. `sbx_gha_runner_starts_total{result="failure"}`
-   rises with each one. Wrong Docker credentials only show here, at the first runner start, and so does a kit
-   reference the sandbox service refuses.
+   rises with each one. A kit reference the sandbox service refuses shows here, at the first runner start.
 4. **The pool is at its limit.** `sbx_gha_pool_runners` summed over its states, against `sbx_gha_pool_runners_max`
    (`maxRunners`). Jobs beyond that wait for a runner to finish.
 5. **The runner group.** The controller uses the default runner group. For an organization, a repository that group
@@ -257,12 +262,14 @@ that are still running and deletes the others.
 
 What has been verified:
 
-- One controller process serves all the pools of a configuration, and only one process may serve a given pool of a
-  given GitHub target, see [known limits](#known-limits).
+- Only one process may serve a given pool of a given GitHub target, see [known limits](#known-limits).
 - SIGTERM stops the controller cleanly: it logs `shutting down`, exits with code 0, and leaves the runners in place
   (checked with a controller started with placeholder credentials, and by the end-to-end test with real ones).
 - A restarted controller adopts the runners that are still running, see [signals and shutdown](#signals-and-shutdown).
 - Credentials come from the environment only, and the GitHub App key file is read once, at start.
+
+From the code, not exercised: one controller process serves all the pools of a configuration (several pools in one
+process have not run).
 
 The unit below is an example for a systemd host. It is **an example, not exercised by the tests**. It keeps
 the credentials in an environment file that only root can read, and gives the process longer than its shutdown
@@ -300,17 +307,35 @@ SBX_GHA_DOCKER_PAT=<your Docker token>
 SBX_GHA_GITHUB_TOKEN=<your GitHub token>
 ```
 
-With a GitHub App, leave out `SBX_GHA_GITHUB_TOKEN` and make the key file readable by the `sbx-gha` user.
+With a GitHub App, leave out `SBX_GHA_GITHUB_TOKEN`, and make the key file owned by the `sbx-gha` user with mode
+`0400`.
+
+To install and start it, as root (also an example, not exercised):
+
+```sh
+useradd --system --no-create-home --shell /usr/sbin/nologin sbx-gha
+install -m 0755 bin/sbx-gha /usr/local/bin/sbx-gha
+install -d -m 0755 /etc/sbx-gha
+install -m 0644 sbx-gha.yaml /etc/sbx-gha/config.yaml       # the configuration holds no secret
+install -m 0600 -o root -g root environment /etc/sbx-gha/environment
+systemctl daemon-reload
+systemctl enable --now sbx-gha
+journalctl -u sbx-gha -f                                     # the logs, on stderr, end up in the journal
+```
+
+The controller reads its credentials once, at start. After replacing a token, because it expired or was rotated,
+edit the environment file and run `systemctl restart sbx-gha`.
 
 ## Upgrading
 
 Stop the controller with SIGTERM (`systemctl stop sbx-gha` for the unit above), replace the binary, and start it
 again with the same configuration. At start, the new process adopts the runners that are still running and
 deletes the ones that are not, so idle warm runners carry over; adopting an idle runner was checked against the
-real services. A runner that is running a job when the old process stops keeps running: the adopted runner is
-registered as idle, GitHub refuses to remove an idle runner that has a job, which marks it busy, and its time limit
-counts from the adoption (see [known limits](#known-limits)). Not verified: an upgrade while a job runs, jobs that
-were queued while no controller ran, and runners started by a different version of the controller.
+real services. A runner that is running a job when the old process stops keeps running. The new process counts an adopted runner
+as idle, and its time limit counts from the adoption (see [known limits](#known-limits)); it marks the runner busy
+only if a scale-down tries to remove it and GitHub answers that it has a job (the log line `runner has a job, keeping it`).
+Not verified on the real services: a restart while a job runs, jobs that were queued while no controller ran, and
+runners started by a different version of the controller.
 
 ## Exit codes
 

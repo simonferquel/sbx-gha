@@ -10,8 +10,8 @@ enterprises and GitHub Apps are described in the other pages and have not been e
 - A machine with `git`, `make` and Go 1.27.3. With `GOTOOLCHAIN=auto`, an older Go downloads that
   version by itself (see [development](development.md#toolchain)).
 - Outbound HTTPS to GitHub and to the Docker cloud sandbox service. The controller needs no local
-  Docker and accepts no inbound connection: it polls GitHub and calls the sandbox service. The optional
-  HTTP endpoints listen on a local address only.
+  Docker and no inbound connection for its work: it polls GitHub and calls the sandbox service. Its optional
+  HTTP endpoints listen on the address `listenAddress` names, a loopback address in this quick start.
 - A Docker account that can create cloud sandboxes, and a Docker personal access token for it. This
   was checked on one account only; which token scopes are needed is not verified.
 - A GitHub repository you administer. GitHub recommends using self-hosted runners only with private
@@ -69,9 +69,9 @@ pools:
 ```
 
 - `name` is what workflows put in `runs-on`.
-- `kits` lists exactly one workload kit: here the base runner kit, published as
-  `docker.io/simonferquel/sbx-gha:runner-latest`. For reproducible runners use an immutable tag, see
-  [kits](kits.md).
+- `kits` starts with the workload kit, here the base runner kit published as
+  `docker.io/simonferquel/sbx-gha:runner-latest`; mixin kits may follow it. For reproducible runners use an
+  immutable tag, see [kits](kits.md).
 - `minRunners: 0` keeps no runner warm: a sandbox is created when a job arrives. `maxRunners` caps how
   many run at once.
 - `listenAddress` turns on the HTTP endpoints. Leave it out to run without them.
@@ -104,18 +104,24 @@ environment variable SBX_GHA_DOCKER_PAT is not set
 environment variable SBX_GHA_GITHUB_TOKEN is not set
 ```
 
-Logs go to stderr, as `key=value` lines (`--log-format json` for JSON, `--log-level debug` for more).
-A healthy start logs one line per pool, after the scale set was found or created on GitHub:
+Logs go to stderr, as `key=value` lines that start with `time=` and `level=` (`--log-format json` for JSON,
+`--log-level debug` for more). Each pool logs `pool started` once its scale set was found or created on GitHub:
 
 ```
-level=INFO msg="pool started" pool=sbx-quickstart scaleSetID=<id> minRunners=0 maxRunners=2
+time=<timestamp> level=INFO msg="pool started" pool=sbx-quickstart scaleSetID=<id> minRunners=0 maxRunners=2
 ```
 
-At the default log level the controller logs nothing more while no job is queued. If this line does not appear and
-`pool listener stopped, restarting` repeats instead, the error at the end of that line says why; a
-token GitHub rejects shows `Bad credentials`, and the retry delay doubles up to one minute. Wrong
-Docker credentials are only noticed when the first runner starts, see
-[operations](operations.md#a-job-stays-queued).
+`pool started` alone does not mean the pool is healthy: it then lists the sandboxes of the Docker account, to
+adopt the runners an earlier controller left, before it opens its message session. A **healthy start** is
+`pool started` followed by no repeating `pool listener stopped, restarting`; with `listenAddress` set,
+`curl 127.0.0.1:9090/readyz` answers `200`. At the default log level the controller logs nothing more while no
+job is queued.
+
+When the warning repeats instead, its `error=` attribute says why (`retryIn=` follows it, and the delay doubles up
+to one minute). A GitHub token that GitHub rejects gives `Bad credentials` (observed). From the code, not
+observed: Docker credentials that the service rejects make the sandbox listing fail, which gives the same warning
+with an error beginning `adopt existing runners`, and `/readyz` answers `503`. A kit reference the service
+refuses only shows when the first runner starts, see [operations](operations.md#a-job-stays-queued).
 
 ## Run a job
 
@@ -147,9 +153,8 @@ msg="runner exited" pool=sbx-quickstart runner=sbx-quickstart-<8 hex digits> too
 ```
 
 The first line is the sandbox with the runner process started in it; the second is the pool registering
-the runner. Creating a sandbox took about 17 seconds on a cold start in the one check made (see
-[kits](kits.md#checked-on-a-cloud-sandbox)). After the job, the runner and its sandbox are gone: every
-runner takes one job.
+the runner. Timings that were observed are in [development](development.md#observed-timings). After the job,
+the runner and its sandbox are gone: every runner takes one job.
 
 With `listenAddress` set, the controller also answers on that address:
 

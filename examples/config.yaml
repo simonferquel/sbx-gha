@@ -30,10 +30,11 @@ pools:
     # Extra labels, in addition to the pool name. Only `runs-on: <pool name>` has been exercised.
     labels: [linux, go]
     kits:
-      # Short form: a reference. runner-latest is published; runner-2.339.1-<short sha> is the immutable form, see docs/kits.md.
+      # The first entry is the workload kit. Short form: a reference. runner-latest is published;
+      # runner-2.339.1-<short sha> is the immutable form, see docs/kits.md.
       - docker.io/simonferquel/sbx-gha:runner-latest
-      # Long form: a reference and its arguments.
-      # Placeholder: replace it with a kit you published (docs/kits.md shows how), or delete it.
+      # Entries after the first are mixin kits. Long form: a reference and its arguments.
+      # Placeholder: this kit does not exist. Replace it with a mixin kit of yours, or delete the entry.
       - ref: docker.io/my-org/go-toolchain:1.27
         args: {version: "1.27"}
     # One of micro, small, medium, large, xl, xxl. Default: the sandbox service default.

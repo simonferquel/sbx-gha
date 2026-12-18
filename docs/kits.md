@@ -113,8 +113,10 @@ instead of the runner kit.
 
 ### Build and push it
 
-Publish custom kits in your own Docker Hub repository, not in `simonferquel/sbx-gha`. The command is the one
-the [publish workflow](#publishing) uses for the runner kit, with your descriptor. Run it in the directory that
+Publish custom kits in your own Docker Hub repository, not in `simonferquel/sbx-gha`. The command is the build of the
+Makefile `kits` target for your descriptor, with `--push` and a registry tag instead of an OCI layout, as the
+[publish workflow](#publishing) pushes the runner kit. The workflow also passes `--provenance=mode=min` and
+`--metadata-file`, to read the pushed digest; you do not need them. Run the command in the directory that
 holds `go-runner.yaml` and `go-runner.dockerfile`: the build reads the Dockerfile next to the descriptor,
 named after it. Log in first with `docker login`.
 
@@ -127,7 +129,9 @@ docker buildx build --builder kit-builder . -f go-runner.yaml \
   -t docker.io/<you>/<repository>:<tag> --push
 ```
 
-The checksums are on [go.dev/dl](https://go.dev/dl/). To build without pushing, replace `--push` with
+The checksums are on [go.dev/dl](https://go.dev/dl/). Building for an architecture other than the host's needs
+QEMU emulation (binfmt) on the host; the publish workflow sets it up with `docker/setup-qemu-action`. `--platform`
+may also name a single platform, the host's for instance. To build without pushing, replace `--push` with
 `--output type=oci,dest=<directory>,tar=false` (keeping `-t`), and validate the result with `kit-tck validate --layout <directory> <tag>`
 as [below](#building-and-validating-locally) does for the runner kit. On 2026-12-18 this example built for
 `linux/amd64` this way, with the Go 1.26.0 checksum from go.dev; the push, the arm64 build and the validation
