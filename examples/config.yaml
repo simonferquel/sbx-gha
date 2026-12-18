@@ -7,16 +7,15 @@ github:
   # Repository, organization or enterprise URL. A repository is the only target exercised so far.
   url: https://github.com/my-org/my-repo
   # Authentication. Without an `app` block, the controller uses the personal access token in the environment
-  # variable SBX_GHA_GITHUB_TOKEN: the path exercised so far, with a fine-grained token on one repository.
-  # To use it, delete the `app` block below.
+  # variable SBX_GHA_GITHUB_TOKEN. That is the path exercised so far: a fine-grained token on one repository.
   #
-  # The alternative is a GitHub App, which is implemented but has never been exercised.
-  # The values below are placeholders to replace.
-  app:
-    clientID: Iv23abc
-    installationID: 123456
-    # Path of the private key file; the key itself never goes in this file.
-    privateKeyFile: /secrets/app.pem
+  # The alternative is to authenticate as a GitHub App. It is implemented but has not been exercised yet.
+  # Uncomment the block and replace the placeholder values; SBX_GHA_GITHUB_TOKEN is then ignored.
+  # app:
+  #   clientID: Iv23abc
+  #   installationID: 123456
+  #   # Path of the private key file; the key itself never goes in this file.
+  #   privateKeyFile: /secrets/app.pem
 
 controller:
   # Sandboxes being created at the same time, across all pools. Default: 10.

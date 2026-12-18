@@ -133,9 +133,8 @@ jobs:
           uname -a
 ```
 
-Start it, from the Actions tab or with `gh workflow run`. Jobs with shell steps, `docker run`,
-`docker build` and `sudo` have run on the base kit. Jobs that use actions (`uses:`) are being checked
-and are not covered here.
+Start it, from the Actions tab or with `gh workflow run`. What has been checked to run on the base kit is listed in
+[kits](kits.md#checked-on-a-cloud-sandbox).
 
 While the job runs, the controller logs these lines, in this order (each line also starts with `time=`
 and `level=`):

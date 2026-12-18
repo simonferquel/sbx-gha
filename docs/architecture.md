@@ -1,7 +1,8 @@
 # Architecture
 
-This page describes the **target architecture**. Most of it is not implemented yet;
-the [implementation status](#implementation-status) table says what exists.
+This page describes how sbx-gha works. The components described here are implemented, except the
+further failure handling that the [implementation status](#implementation-status) table lists as not started;
+the table also says how far each component was exercised against the real services.
 
 ## Overview
 

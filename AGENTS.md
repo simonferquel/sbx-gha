@@ -19,7 +19,7 @@ page below that matches your task before touching code.
 | Page | What it covers |
 |------|----------------|
 | [docs/quickstart.md](docs/quickstart.md) | From nothing to a job running on a sandbox runner, for one repository and a personal access token |
-| [docs/architecture.md](docs/architecture.md) | Target architecture: pools, how a job gets a runner, state, kits, known limits, implementation status |
+| [docs/architecture.md](docs/architecture.md) | Architecture: pools, how a job gets a runner, state, kits, known limits, implementation status |
 | [docs/configuration.md](docs/configuration.md) | Reference of the configuration file, generated from the Go types; `sbx-gha config validate` checks a file |
 | [docs/kits.md](docs/kits.md) | The base runner kit: contents, contract with the controller, customizing a pool, what was checked on a cloud sandbox, building and publishing |
 | [docs/operations.md](docs/operations.md) | Running the controller: `sbx-gha run`, environment variables and credentials, signals and shutdown, known limits |

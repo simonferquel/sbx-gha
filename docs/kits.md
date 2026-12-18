@@ -111,6 +111,28 @@ USER agent
 actions.) Publish the result to a registry the sandbox service can pull from and list it in the pool
 instead of the runner kit.
 
+### Build and push it
+
+Publish custom kits in your own Docker Hub repository, not in `simonferquel/sbx-gha`. The command is the one
+the [publish workflow](#publishing) uses for the runner kit, with your descriptor. Run it in the directory that
+holds `go-runner.yaml` and `go-runner.dockerfile`: the build reads the Dockerfile next to the descriptor,
+named after it. Log in first with `docker login`.
+
+```sh
+docker buildx create --name kit-builder --driver docker-container --bootstrap   # once
+docker buildx build --builder kit-builder . -f go-runner.yaml \
+  --platform linux/amd64,linux/arm64 \
+  --build-arg GO_SHA256_AMD64=<sha256 of the amd64 Go tarball> \
+  --build-arg GO_SHA256_ARM64=<sha256 of the arm64 Go tarball> \
+  -t docker.io/<you>/<repository>:<tag> --push
+```
+
+The checksums are on [go.dev/dl](https://go.dev/dl/). To build without pushing, replace `--push` with
+`--output type=oci,dest=<directory>,tar=false` (keeping `-t`), and validate the result with `kit-tck validate --layout <directory> <tag>`
+as [below](#building-and-validating-locally) does for the runner kit. On 2026-12-18 this example built for
+`linux/amd64` this way, with the Go 1.26.0 checksum from go.dev; the push, the arm64 build and the validation
+were not run.
+
 ## Checked on a cloud sandbox
 
 These are observations from 2026-12-17 against one Docker cloud account, not guarantees:
@@ -146,7 +168,6 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
 - Whether the bundled Node runtime of the runner trusts the sandbox's proxy CA: the end-to-end job ran
   shell steps only, no JavaScript action.
 - Whether processes the controller starts in the sandbox inherit the image's `ENV` (the Go example relies on it for `PATH`).
-- The publish workflow, which has not run yet.
 
 ## Building and validating locally
 
@@ -162,6 +183,10 @@ version and where to download it).
 These targets are not part of `make verify`, because Docker is not available everywhere.
 
 ## Publishing
+
+The kit is published: `runner-latest`, `runner-2.339.1` and an immutable `runner-2.339.1-<short sha>` exist on
+Docker Hub (`runner-latest` and `runner-2.339.1` point to the same image index; checked on 2026-12-18 with `docker buildx imagetools inspect` and the Docker Hub tag list),
+and the [end-to-end test](development.md#end-to-end-test) runs its jobs on `runner-latest`.
 
 `.github/workflows/kits.yml` builds, validates and smoke-tests the kit on pull requests that touch
 `kits/`, natively on amd64 and arm64. A further pull-request job builds the kit for both platforms
