@@ -228,7 +228,8 @@ pull requests do not touch each other's resources.
 The workflow has three jobs:
 
 - `kit` decides which kit both end-to-end jobs use, and says so in its log: `runner-latest`, on purpose, except for a pull
-  request of this repository that changes `kits/`. For that one it builds the kit as the publish job of `kits.yml` does and
+  request of this repository that changes `kits/`; the decision is the pull request's own changes to `kits/`, from its merge
+  base with the base branch. For that one it builds the kit as the publish job of `kits.yml` does and
   pushes it to Docker Hub under an immutable candidate tag, `runner-<version>-<short sha of the pull request head>`, with the same
   secrets, so the test runs on the kit the pull request changes. It never moves `runner-latest` or `runner-<version>`, which only `main`
   moves, and it does not overwrite an existing candidate tag. Candidate tags accumulate in the Docker Hub repository. The kit reaches the jobs as a tag,
@@ -242,4 +243,5 @@ The workflow has three jobs:
   starts the daemon with the two environment variables that turn the Runtime backend on, see
   [operations](operations.md#prerequisites). The pool is named `e2e-local-<run id>`, the cloud one `e2e-<run id>`, so that the two
   jobs of one run share no scale set, runner name or workflow run. The cleanup step deletes the sandboxes of the
-  run, whether the test passed or not, and the log of the daemon is printed when the job fails.
+  run, whether the test passed or not, and the log of the daemon is printed when the job fails, without the lines that mention `JITCONFIG`, because the daemon
+  starts the runner process with its just-in-time config in the environment; the step says how many lines it dropped.

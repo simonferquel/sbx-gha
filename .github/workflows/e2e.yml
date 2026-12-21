@@ -59,7 +59,7 @@ jobs:
           echo "candidate=false" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = pull_request ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] \
              && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] \
-             && ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- kits; then
+             && ! git diff --quiet "$BASE_SHA...$HEAD_SHA" -- kits; then
             echo "candidate=true" >> "$GITHUB_OUTPUT"
             echo "A candidate kit is pushed: this pull request changes kits/."
           else
@@ -262,6 +262,13 @@ jobs:
           SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           SBX_GHA_E2E_SANDBOXES: local
         run: go test -tags e2e -count=1 -timeout 3m -v -run '^TestEndToEndCleanup$' ./internal/e2e/
+      # The daemon starts the runner process with the JIT config in its environment: no line that mentions it is printed.
       - name: Show the daemon log
         if: failure() && steps.credentials.outputs.available == 'true'
-        run: tail -n 300 ~/.local/state/sandboxes/sandboxes/sandboxd/daemon.log || true
+        run: |
+          log=~/.local/state/sandboxes/sandboxes/sandboxd/daemon.log
+          if [ -f "$log" ]; then
+            echo "Dropped $(grep -c -i JITCONFIG "$log" || true) lines that mention JITCONFIG."
+            grep -v -i JITCONFIG "$log" | tail -n 300
+          fi
+          true

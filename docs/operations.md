@@ -167,6 +167,15 @@ from the sources of its `kit.allowedSources` setting, which defaults to `docker.
   restarts. A runner whose process the controller cannot find any more is deleted by the adoption of the next controller.
 - Idempotency keys are kept by the daemon in memory only: a daemon restart loses them.
 
+### The daemon log and the JIT config
+
+The controller gives each runner its just-in-time config as the environment of the process it starts in the sandbox, through the daemon.
+At the daemon's default log level, which the CI job uses, `daemon.log` records that request as an access line with its size and
+status and not its body: in the last 300 lines of the daemon log that two failed CI runs printed, each with the line of a
+process start (`POST /v0/sandboxes/<id>/processes`, a request of about 4 KB), nothing held `ACTIONS_RUNNER_INPUT_JITCONFIG`. Whether a higher log level (for example `sbx daemon log-level set all debug`) records the
+environment of a started process was not checked: do not raise the level on a host where that file is shared or kept, and treat the
+log of a daemon at a higher level as possibly holding the JIT config, which is a single-use registration of a runner.
+
 ### What was verified
 
 On 2026-12-21, in CI, on a GitHub-hosted `ubuntu-latest` runner (Ubuntu 26.04, 4 CPUs, about 16 GiB) with `sbx` 0.57.0
