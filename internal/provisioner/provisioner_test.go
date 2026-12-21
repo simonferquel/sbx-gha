@@ -64,6 +64,16 @@ func TestStartBuildsSpecFromPool(t *testing.T) {
 	}
 }
 
+func TestStartWithoutSandboxDeadlineCreatesTheSandboxWithoutTimeLimit(t *testing.T) {
+	api := newFakeAPI()
+
+	mustStart(t, api, Options{WithoutSandboxDeadline: true}, testRequest())
+
+	if spec := api.specs[0]; spec.Timeout != 0 || spec.OnTimeout != "" {
+		t.Errorf("timeout = %v, on timeout = %q, want neither", spec.Timeout, spec.OnTimeout)
+	}
+}
+
 func TestStartLabelsTheSandboxWithTheInstallation(t *testing.T) {
 	api := newFakeAPI()
 
@@ -192,6 +202,17 @@ func TestStartReturnsTheCreateErrorWithoutDeleting(t *testing.T) {
 	}
 }
 
+func TestStartNamesTheFieldTheServiceRefused(t *testing.T) {
+	api := newFakeAPI()
+	api.createErr = &sandbox.Error{StatusCode: 400, Code: sandbox.ErrorCodeInvalidArgument, Message: "memory exceeds the host", Details: sandbox.ErrorDetails{Field: "resources"}}
+
+	_, err := startWith(t, api, Options{}, testRequest())
+
+	if err == nil || !strings.Contains(err.Error(), "memory exceeds the host") || !strings.Contains(err.Error(), "(field resources)") {
+		t.Errorf("err = %v, want the service message and the field", err)
+	}
+}
+
 func TestStartKeepsTheJITConfigOutOfErrorsAndLogs(t *testing.T) {
 	echoed := "invalid environment " + testJITConfig
 	tests := []struct {
@@ -210,6 +231,13 @@ func TestStartKeepsTheJITConfigOutOfErrorsAndLogs(t *testing.T) {
 				a.sandbox.startErr = &sandbox.Error{StatusCode: 400, Code: sandbox.ErrorCodeInvalidArgument, Message: echoed, RequestID: "req-7"}
 			},
 			wantInError: "HTTP 400 invalid_argument (request req-7)",
+		},
+		{
+			name: "process start API error echoing it and naming a field",
+			arrange: func(a *fakeAPI) {
+				a.sandbox.startErr = &sandbox.Error{StatusCode: 400, Code: sandbox.ErrorCodeInvalidArgument, Message: echoed, Details: sandbox.ErrorDetails{Field: "env"}, RequestID: "req-8"}
+			},
+			wantInError: "HTTP 400 invalid_argument (field env) (request req-8)",
 		},
 		{
 			name:        "process start plain error echoing it",

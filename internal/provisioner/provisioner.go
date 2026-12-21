@@ -51,6 +51,10 @@ type Options struct {
 	// sandboxes are labelled with it and Existing only returns sandboxes that carry it, so that two
 	// controllers of different GitHub targets sharing a Docker account never take each other's runners.
 	Installation string
+	// WithoutSandboxDeadline says the deployment cannot delete a sandbox after a time limit, as the local
+	// daemon: the sandboxes are created without one, and the deadline the provisioner enforces on every
+	// runner is the only time limit.
+	WithoutSandboxDeadline bool
 	// Logger receives the logs. When nil, logs are discarded.
 	Logger *slog.Logger
 }
@@ -95,6 +99,9 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 	if err != nil {
 		return nil, err
 	}
+	if p.opts.WithoutSandboxDeadline {
+		spec.Timeout, spec.OnTimeout = 0, ""
+	}
 	if p.opts.Installation != "" {
 		spec.Labels[installationLabel] = p.opts.Installation
 	}
@@ -117,6 +124,7 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 	}
 	logger.Info("runner started")
 	inst := newInstance(created, process, req.Pool.JobTimeout, startedAt)
+	inst.withoutSandboxDeadline = p.opts.WithoutSandboxDeadline
 	inst.interval = p.opts.WaitInterval
 	inst.jitter = jitterWithin(0.2)
 	inst.redact = redact
@@ -185,8 +193,14 @@ func (r redactor) text(s string) string {
 	return strings.ReplaceAll(s, string(r), "[REDACTED]")
 }
 
+// describe adds the field an API error refused, which the message of the SDK leaves out: a field name is not a secret.
 func (r redactor) describe(err error) string {
-	return r.text(err.Error())
+	description := r.text(err.Error())
+	var apiErr *sandbox.Error
+	if errors.As(err, &apiErr) && apiErr.Details.Field != "" {
+		description += " (field " + apiErr.Details.Field + ")"
+	}
+	return description
 }
 
 // describeWithoutMessage drops the message of an API error, which may quote the request that was refused.
@@ -198,6 +212,9 @@ func (r redactor) describeWithoutMessage(err error) string {
 	description := fmt.Sprintf("HTTP %d %s", apiErr.StatusCode, apiErr.Code)
 	if apiErr.Details.Reason != "" {
 		description += " (reason " + apiErr.Details.Reason + ")"
+	}
+	if apiErr.Details.Field != "" {
+		description += " (field " + apiErr.Details.Field + ")"
 	}
 	if apiErr.RequestID != "" {
 		description += " (request " + apiErr.RequestID + ")"

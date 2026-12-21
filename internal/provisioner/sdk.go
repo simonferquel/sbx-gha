@@ -83,9 +83,13 @@ func (a sdkAPI) Create(ctx context.Context, spec sandboxSpec) (sandboxHandle, er
 		sandbox.WithCreateDisplayName(spec.DisplayName),
 		sandbox.WithIdempotencyKey(spec.IdempotencyKey),
 		sandbox.WithSpecLabels(spec.Labels),
-		sandbox.WithSpecTimeout(spec.Timeout),
-		sandbox.WithSpecOnTimeout(spec.OnTimeout),
 		sandbox.WithSpecSize(spec.Size),
+	}
+	if spec.Timeout > 0 {
+		options = append(options, sandbox.WithSpecTimeout(spec.Timeout))
+	}
+	if spec.OnTimeout != "" {
+		options = append(options, sandbox.WithSpecOnTimeout(spec.OnTimeout))
 	}
 	if spec.WithoutDefaultSecrets {
 		options = append(options, sandbox.WithoutSpecAutomaticBinding())

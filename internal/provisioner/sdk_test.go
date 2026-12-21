@@ -29,6 +29,9 @@ type recordedRequest struct {
 }
 
 type fakeServer struct {
+	// features is the document served on /v0/features. It defaults to the cloud one.
+	features string
+
 	mu       sync.Mutex
 	requests []recordedRequest
 }
@@ -49,7 +52,11 @@ func (s *fakeServer) handler(t *testing.T) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v0/features":
-			_, _ = w.Write([]byte(serverFeatures))
+			features := s.features
+			if features == "" {
+				features = serverFeatures
+			}
+			_, _ = w.Write([]byte(features))
 		case "POST /v0/sandboxes":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"sbx1","status":"running","etag":"e1","display_name":"runner-1","_info":"A sandbox."}`))

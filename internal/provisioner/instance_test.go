@@ -359,6 +359,23 @@ func TestJobStartedRestartsTheTimeLimitWithTheJobTimeout(t *testing.T) {
 	}
 }
 
+func TestJobStartedWithoutSandboxDeadlineRestartsOnlyTheLocalTimeLimit(t *testing.T) {
+	api := newFakeAPI()
+	inst, _ := startedInstance(t, api, Options{WithoutSandboxDeadline: true})
+	inst.restartDeadline(time.Now().Add(-time.Hour))
+
+	if err := inst.JobStarted(context.Background()); err != nil {
+		t.Fatalf("JobStarted: %v", err)
+	}
+
+	if len(api.sandbox.renewals) != 0 {
+		t.Errorf("renewals = %v, want none", api.sandbox.renewals)
+	}
+	if remaining, limited := inst.timeUntilDeadline(); !limited || remaining < 2*time.Hour-time.Minute {
+		t.Errorf("time until the deadline = %v, want about 2h", remaining)
+	}
+}
+
 func TestJobStartedReportsAFailureWithoutTheJITConfig(t *testing.T) {
 	api := newFakeAPI()
 	api.sandbox.renewResults = []error{errors.New("refused " + testJITConfig)}

@@ -28,6 +28,8 @@ type instance struct {
 	jitter     func(time.Duration) time.Duration
 	redact     redactor
 	logger     *slog.Logger
+	// withoutSandboxDeadline means the sandbox has no time limit of its own to renew.
+	withoutSandboxDeadline bool
 
 	mu       sync.Mutex
 	deadline time.Time
@@ -142,9 +144,13 @@ func (i *instance) reportExit(ctx context.Context, code *int) {
 
 // JobStarted implements scaler.Instance by restarting the time limit of the runner, which counts
 // from the creation of its sandbox otherwise, locally and in the service. A request lost to a transient error would let the sandbox be deleted in
-// the middle of the job, so those are retried until the context ends.
+// the middle of the job, so those are retried until the context ends. A deployment without a sandbox
+// deadline has nothing to renew.
 func (i *instance) JobStarted(ctx context.Context) error {
 	i.restartDeadline(time.Now())
+	if i.withoutSandboxDeadline {
+		return nil
+	}
 	backoff := renewBackoffStart
 	for {
 		err := i.sandbox.RenewTimeout(ctx, i.jobTimeout)

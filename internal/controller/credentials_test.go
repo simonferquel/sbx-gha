@@ -78,3 +78,40 @@ func TestLoadCredentialsTreatsBlankVariableAsMissing(t *testing.T) {
 		t.Fatalf("LoadCredentials() = %v, want %s reported as not set", err, EnvDockerPAT)
 	}
 }
+
+func TestLoadCredentialsForLocalSandboxesNeedsNoDockerVariables(t *testing.T) {
+	cfg := &config.Config{Sandboxes: config.Sandboxes{Deployment: config.DeploymentLocal}}
+
+	creds, err := LoadCredentials(cfg, envFrom(map[string]string{EnvGitHubToken: "ghp"}))
+
+	if err != nil {
+		t.Fatalf("LoadCredentials() = %v", err)
+	}
+	if creds.GitHubToken != "ghp" {
+		t.Errorf("GitHubToken = %q, want ghp", creds.GitHubToken)
+	}
+}
+
+func TestLoadCredentialsForLocalSandboxesIgnoresDockerVariables(t *testing.T) {
+	cfg := &config.Config{Sandboxes: config.Sandboxes{Deployment: config.DeploymentLocal}}
+	env := envFrom(map[string]string{EnvDockerUsername: "me", EnvDockerPAT: "dckr", EnvGitHubToken: "ghp"})
+
+	creds, err := LoadCredentials(cfg, env)
+
+	if err != nil {
+		t.Fatalf("LoadCredentials() = %v", err)
+	}
+	if creds.DockerUsername != "" || creds.DockerPAT != "" {
+		t.Errorf("LoadCredentials() = %+v, want the Docker variables left unread", creds)
+	}
+}
+
+func TestLoadCredentialsForLocalSandboxesStillNeedsTheGitHubToken(t *testing.T) {
+	cfg := &config.Config{Sandboxes: config.Sandboxes{Deployment: config.DeploymentLocal}}
+
+	_, err := LoadCredentials(cfg, envFrom(nil))
+
+	if err == nil || !strings.Contains(err.Error(), EnvGitHubToken) || strings.Contains(err.Error(), "DOCKER") {
+		t.Fatalf("LoadCredentials() = %v, want only %s reported as missing", err, EnvGitHubToken)
+	}
+}

@@ -28,15 +28,25 @@ type BuildInfo struct {
 	Commit  string
 }
 
-// Connect builds the clients of GitHub and of the sandbox service. It does not contact either service.
+// localDaemonCheckTimeout bounds the check of the local sandbox daemon at start-up.
+const localDaemonCheckTimeout = 30 * time.Second
+
+// Connect builds the clients of GitHub and of the sandbox service. It does not contact GitHub. With the
+// local deployment it makes one request to the sandbox daemon, so that a daemon that cannot be used is
+// reported at once instead of as a failing pool.
 func Connect(cfg *config.Config, creds Credentials, build BuildInfo, logger *slog.Logger) (Dependencies, error) {
 	github, err := newGitHubClient(cfg, creds, build)
 	if err != nil {
 		return Dependencies{}, fmt.Errorf("create the GitHub client: %w", err)
 	}
-	sandboxes, err := sandbox.NewCloudClient(sandbox.PATAuth(creds.DockerUsername, creds.DockerPAT), sandbox.WithClientPollInterval(sandboxPollInterval))
+	sandboxes, err := newSandboxClient(cfg, creds)
 	if err != nil {
 		return Dependencies{}, fmt.Errorf("create the sandbox client: %w", err)
+	}
+	if cfg.Sandboxes.Local() {
+		if err := checkLocalDaemon(sandboxes, cfg.Sandboxes.Socket); err != nil {
+			return Dependencies{}, err
+		}
 	}
 
 	owner, err := os.Hostname()
@@ -64,8 +74,40 @@ func Connect(cfg *config.Config, creds Credentials, build BuildInfo, logger *slo
 	}, nil
 }
 
+func newSandboxClient(cfg *config.Config, creds Credentials) (*sandbox.Client, error) {
+	poll := sandbox.WithClientPollInterval(sandboxPollInterval)
+	if !cfg.Sandboxes.Local() {
+		return sandbox.NewCloudClient(sandbox.PATAuth(creds.DockerUsername, creds.DockerPAT), poll)
+	}
+	if cfg.Sandboxes.Socket != "" {
+		return sandbox.NewLocalClient(poll, sandbox.WithLocalSocketPath(cfg.Sandboxes.Socket))
+	}
+	return sandbox.NewLocalClient(poll)
+}
+
+// checkLocalDaemon lists one sandbox: the request fails when the daemon cannot be reached, holds no
+// sbx login (401) or does not serve the API. It cannot tell a daemon whose Runtime backend is off from
+// a working one when only the creation of a sandbox is refused.
+func checkLocalDaemon(client *sandbox.Client, socket string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), localDaemonCheckTimeout)
+	defer cancel()
+	if _, err := client.Sandboxes.ListPage(ctx, sandbox.ListSandboxesOptions{Limit: 1}, ""); err != nil {
+		where := "the default socket of the local sandbox daemon"
+		if socket != "" {
+			where = "the local sandbox daemon at " + socket
+		}
+		return fmt.Errorf("%s cannot be used: %w; check that the daemon runs with the Runtime backend (sbx 0.57.0 or later), "+
+			"that sbx login was done and that sbx policy init was run; sbx daemon status --json shows its socket", where, err)
+	}
+	return nil
+}
+
 func provisionerOptions(cfg *config.Config, logger *slog.Logger) provisioner.Options {
-	return provisioner.Options{Installation: installationID(cfg.GitHub.URL), Logger: logger}
+	return provisioner.Options{
+		Installation:           installationID(cfg.GitHub.URL),
+		WithoutSandboxDeadline: cfg.Sandboxes.Local(),
+		Logger:                 logger,
+	}
 }
 
 // installationID identifies a GitHub target in the labels of the sandboxes. Two spellings of one URL give the same identifier.
