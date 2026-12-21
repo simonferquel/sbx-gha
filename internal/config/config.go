@@ -21,6 +21,11 @@ const (
 	MaxPoolNameLength = 54
 	// MaxKitsPerPool is the largest number of kits a pool can declare.
 	MaxKitsPerPool = 16
+
+	// DeploymentCloud runs the runners on the Docker cloud sandbox service.
+	DeploymentCloud = "cloud"
+	// DeploymentLocal runs the runners on the sandbox daemon of the machine the controller runs on.
+	DeploymentLocal = "local"
 )
 
 // sandboxSizes are the size presets defined by the Size type in
@@ -33,6 +38,8 @@ type Config struct {
 	GitHub GitHub `yaml:"github" doc:"required"`
 	// Settings of the controller process.
 	Controller Controller `yaml:"controller"`
+	// Where the runner sandboxes run.
+	Sandboxes Sandboxes `yaml:"sandboxes"`
 	// The runner pools. At least one is required.
 	Pools []Pool `yaml:"pools" doc:"required"`
 }
@@ -64,9 +71,20 @@ type Controller struct {
 	ListenAddress string `yaml:"listenAddress"`
 }
 
+// Where the runner sandboxes run. One deployment serves every pool.
+type Sandboxes struct {
+	// Where the sandboxes run: cloud, the Docker cloud sandbox service, or local, the sandbox daemon of the machine the controller runs on. See the local sandboxes section of docs/operations.md before choosing local.
+	Deployment string `yaml:"deployment" doc:"default=cloud"`
+	// Unix socket of the sandbox daemon, or its named pipe on Windows. Only valid with the local deployment. When absent, the daemon's default location is used; the command sbx daemon status --json shows where it is.
+	Socket string `yaml:"socket"`
+}
+
+// Local reports whether the sandboxes run on the local daemon. An empty deployment is the default, cloud.
+func (s Sandboxes) Local() bool { return s.Deployment == DeploymentLocal }
+
 // A set of runners built from the same kits. Jobs select it through runs-on.
 type Pool struct {
-	// Identifies the pool and is the name to use in runs-on. It must be unique, contain no whitespace and be at most 54 characters long.
+	// Identifies the pool and is the name to use in runs-on. It must be unique, contain no whitespace and be at most 54 characters long. With the local deployment it may also contain only letters, digits and hyphens, and must start with a letter or digit.
 	Name string `yaml:"name" doc:"required"`
 	// Extra labels carried by the runners of the pool. They must not be empty or contain whitespace.
 	Labels []string `yaml:"labels"`

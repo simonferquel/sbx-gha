@@ -10,6 +10,7 @@ func validConfig() *Config {
 	return &Config{
 		GitHub:     GitHub{URL: "https://github.com/my-org"},
 		Controller: Controller{MaxConcurrentCreates: DefaultMaxConcurrentCreates},
+		Sandboxes:  Sandboxes{Deployment: DeploymentCloud},
 		Pools: []Pool{{
 			Name:       "sbx-go",
 			Kits:       []Kit{{Ref: "docker.io/my-org/runner:1"}},
@@ -63,6 +64,12 @@ func TestValidateReportsProblemAtPath(t *testing.T) {
 		{"listen address with port out of range", func(c *Config) { c.Controller.ListenAddress = ":65536" }, "controller.listenAddress"},
 		{"listen address with a service name", func(c *Config) { c.Controller.ListenAddress = ":http" }, "controller.listenAddress"},
 		{"listen address with an unbracketed IPv6 host", func(c *Config) { c.Controller.ListenAddress = "::1:9090" }, "controller.listenAddress"},
+		{"empty deployment", func(c *Config) { c.Sandboxes.Deployment = "" }, "sandboxes.deployment"},
+		{"unknown deployment", func(c *Config) { c.Sandboxes.Deployment = "remote" }, "sandboxes.deployment"},
+		{"socket with the cloud deployment", func(c *Config) { c.Sandboxes.Socket = "/run/sandboxd.sock" }, "sandboxes.socket"},
+		{"local pool name with an underscore", func(c *Config) { c.Sandboxes.Deployment = DeploymentLocal; c.Pools[0].Name = "sbx_go" }, "pools[0].name"},
+		{"local pool name starting with a hyphen", func(c *Config) { c.Sandboxes.Deployment = DeploymentLocal; c.Pools[0].Name = "-go" }, "pools[0].name"},
+		{"local pool name with a dot", func(c *Config) { c.Sandboxes.Deployment = DeploymentLocal; c.Pools[0].Name = "sbx.go" }, "pools[0].name"},
 		{"no pools", func(c *Config) { c.Pools = nil }, "pools"},
 		{"empty pool name", func(c *Config) { c.Pools[0].Name = "" }, "pools[0].name"},
 		{"pool name with whitespace", func(c *Config) { c.Pools[0].Name = "sbx go" }, "pools[0].name"},
@@ -92,6 +99,36 @@ func TestValidateReportsProblemAtPath(t *testing.T) {
 				t.Fatalf("Validate() = %v, want a problem at %s", err, tt.wantPath)
 			}
 		})
+	}
+}
+
+func TestValidateAcceptsLocalDeployment(t *testing.T) {
+	for _, socket := range []string{"", "/run/user/1000/sandboxd.sock"} {
+		cfg := validConfig()
+		cfg.Sandboxes = Sandboxes{Deployment: DeploymentLocal, Socket: socket}
+		cfg.Pools[0].Name = "Sbx-go-1"
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("socket %q: Validate() = %v, want nil", socket, err)
+		}
+	}
+}
+
+func TestValidateAcceptsUnderscoreInCloudPoolName(t *testing.T) {
+	cfg := validConfig()
+	cfg.Pools[0].Name = "sbx_go"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+}
+
+func TestSandboxesLocalIsFalseForTheDefaultAndCloud(t *testing.T) {
+	for _, deployment := range []string{"", DeploymentCloud} {
+		if (Sandboxes{Deployment: deployment}).Local() {
+			t.Errorf("deployment %q is local, want cloud", deployment)
+		}
+	}
+	if !(Sandboxes{Deployment: DeploymentLocal}).Local() {
+		t.Error("deployment local is not local")
 	}
 }
 

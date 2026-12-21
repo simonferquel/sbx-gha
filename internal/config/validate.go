@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ func (c *Config) Validate() error {
 	if c.Controller.ListenAddress != "" && !isListenAddress(c.Controller.ListenAddress) {
 		p.add("controller.listenAddress", "must be host:port with a port from 1 to 65535, got %q", c.Controller.ListenAddress)
 	}
+	c.Sandboxes.validate(&p)
 	if len(c.Pools) == 0 {
 		p.add("pools", "at least one pool is required")
 	}
@@ -33,8 +35,26 @@ func (c *Config) Validate() error {
 			firstPoolWithName[pool.Name] = i
 		}
 		pool.validate(path, &p)
+		if c.Sandboxes.Local() && pool.Name != "" && !localPoolName.MatchString(pool.Name) {
+			p.add(path+".name", "must contain only letters, digits and hyphens and start with a letter or digit when sandboxes.deployment is local, got %q", pool.Name)
+		}
 	}
 	return errors.Join(p...)
+}
+
+// localPoolName is what the local daemon accepts as a hostname, which is what a runner name becomes.
+var localPoolName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+
+func (s Sandboxes) validate(p *problems) {
+	switch s.Deployment {
+	case DeploymentCloud:
+		if s.Socket != "" {
+			p.add("sandboxes.socket", "is only used with deployment %s", DeploymentLocal)
+		}
+	case DeploymentLocal:
+	default:
+		p.add("sandboxes.deployment", "must be %s or %s, got %q", DeploymentCloud, DeploymentLocal, s.Deployment)
+	}
 }
 
 func isListenAddress(address string) bool {

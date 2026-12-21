@@ -18,6 +18,7 @@ The whole configuration file.
 |-------|------|---------------------|-------------|
 | `github` | object | required | Where the runners register and how the controller authenticates. |
 | `controller` | object | optional | Settings of the controller process. |
+| `sandboxes` | object | optional | Where the runner sandboxes run. |
 | `pools` | list of object | required | The runner pools. At least one is required. |
 
 ## `github`
@@ -48,13 +49,22 @@ Settings of the controller process.
 | `maxConcurrentCreates` | integer | default `10` | Bounds the number of sandboxes being created at the same time, across all pools. It must be at least 1. |
 | `listenAddress` | string | optional | Host and port the controller serves /healthz, /readyz and /metrics on, for example 127.0.0.1:9090 or :9090. When absent, no HTTP server is started. The endpoints use neither TLS nor authentication: bind a loopback address or a private network. |
 
+## `sandboxes`
+
+Where the runner sandboxes run. One deployment serves every pool.
+
+| Field | Type | Required or default | Description |
+|-------|------|---------------------|-------------|
+| `deployment` | string | default `cloud` | Where the sandboxes run: cloud, the Docker cloud sandbox service, or local, the sandbox daemon of the machine the controller runs on. See the local sandboxes section of docs/operations.md before choosing local. |
+| `socket` | string | optional | Unix socket of the sandbox daemon, or its named pipe on Windows. Only valid with the local deployment. When absent, the daemon's default location is used; the command sbx daemon status --json shows where it is. |
+
 ## `pools[]`
 
 A set of runners built from the same kits. Jobs select it through runs-on.
 
 | Field | Type | Required or default | Description |
 |-------|------|---------------------|-------------|
-| `name` | string | required | Identifies the pool and is the name to use in runs-on. It must be unique, contain no whitespace and be at most 54 characters long. |
+| `name` | string | required | Identifies the pool and is the name to use in runs-on. It must be unique, contain no whitespace and be at most 54 characters long. With the local deployment it may also contain only letters, digits and hyphens, and must start with a letter or digit. |
 | `labels` | list of string | optional | Extra labels carried by the runners of the pool. They must not be empty or contain whitespace. |
 | `kits` | list of object | required | Sandbox kits installed in each runner sandbox, from 1 to 16, with distinct references. |
 | `size` | string | optional | Sandbox size preset: micro, small, medium, large, xl or xxl. When absent, the sandbox service default applies. |
