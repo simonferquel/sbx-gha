@@ -27,7 +27,7 @@ import (
 // testBudget, shutdownTimeout and cleanupTimeout add up to less than the 14 minutes of go test -timeout in the workflow:
 // when go test times out it panics and runs no t.Cleanup.
 const (
-	runnerKit          = "docker.io/simonferquel/sbx-gha:runner-latest"
+	defaultRunnerKit   = "docker.io/simonferquel/sbx-gha:runner-latest"
 	testBudget         = 10 * time.Minute
 	poolStartTimeout   = 90 * time.Second
 	jobTimeLimit       = 8 * time.Minute
@@ -87,21 +87,12 @@ func (d sandboxDeployment) client(t *testing.T, creds credentials) *sandbox.Clie
 	return client
 }
 
-// jobWorkflow is the workflow the test dispatches. A local sandbox of sbx 0.57.0 has no Docker engine, so
-// it gets the job without the steps that need one.
-func (d sandboxDeployment) jobWorkflow() string {
-	if d.local {
-		return "job-local.yml"
+// runnerKit is the kit the pool runs, runner-latest unless CI tests a candidate kit through SBX_GHA_E2E_RUNNER_KIT.
+func runnerKit() string {
+	if kit := os.Getenv("SBX_GHA_E2E_RUNNER_KIT"); kit != "" {
+		return kit
 	}
-	return "job.yml"
-}
-
-// actionSteps are the steps of the job workflow that use actions and run when the job is dispatched with them.
-func (d sandboxDeployment) actionSteps() []string {
-	if d.local {
-		return actionStepsWithoutDocker
-	}
-	return append(slices.Clone(actionStepsWithoutDocker), "Run a container action")
+	return defaultRunnerKit
 }
 
 // poolPrefix keeps the pools, scale sets and runner names of a cloud run and of a local run of the same CI run apart.
@@ -176,7 +167,7 @@ func newHarness(t *testing.T, cleaning bool) *harness {
 		t.Fatalf("pool name %q is longer than %d characters", pool, config.MaxPoolNameLength)
 	}
 	t.Logf("pool: %s", pool)
-	return &harness{t: t, creds: creds, deployment: deployment, pool: pool, github: newGitHubAPI(creds.githubToken, deployment.jobWorkflow()), sandboxes: newPoolSandboxes(deployment.client(t, creds), pool, deployment.local)}
+	return &harness{t: t, creds: creds, deployment: deployment, pool: pool, github: newGitHubAPI(creds.githubToken), sandboxes: newPoolSandboxes(deployment.client(t, creds), pool, deployment.local)}
 }
 
 func (h *harness) in(t *testing.T) *harness {
@@ -360,7 +351,7 @@ func writeConfig(t *testing.T, deployment sandboxDeployment, pool string, settin
     minRunners: %d
     maxRunners: 2
     jobTimeout: 10m
-`, e2eRepoURL, controllerSection, deployment.configSection(), pool, runnerKit, settings.minRunners)
+`, e2eRepoURL, controllerSection, deployment.configSection(), pool, runnerKit(), settings.minRunners)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("writing the configuration: %v", err)
@@ -368,8 +359,8 @@ func writeConfig(t *testing.T, deployment sandboxDeployment, pool string, settin
 	return path
 }
 
-// actionStepsWithoutDocker are the steps that use actions and need no Docker engine.
-var actionStepsWithoutDocker = []string{
+// actionSteps are the steps of the job workflow that use actions and run when the job is dispatched with them.
+var actionSteps = []string{
 	"Check out the repository",
 	"Show the checkout",
 	"Set up Go",
@@ -378,6 +369,7 @@ var actionStepsWithoutDocker = []string{
 	"Write the probe files",
 	"Post Cache a directory",
 	"Upload an artifact",
+	"Run a container action",
 }
 
 type finishedJob struct {
@@ -586,7 +578,7 @@ func TestEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckSteps(jobs[0].steps, h.deployment.actionSteps()); err != nil {
+		if err := CheckSteps(jobs[0].steps, actionSteps); err != nil {
 			t.Error(err)
 		}
 		checkRunners(t, ctl, offset, jobs)

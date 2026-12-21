@@ -24,7 +24,79 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The one place that decides the runner kit of both end-to-end jobs. They use the floating tag runner-latest, except
+  # for a pull request of this repository that changes kits/: that one pushes the kit it builds under an immutable
+  # candidate tag, runner-<runner version>-<short sha of the pull request head>, built and validated as the publish job
+  # of kits.yml does, so that what is tested is what main will publish. It never moves runner-latest or
+  # runner-<runner version>: only main does. Candidate tags accumulate in the Docker Hub repository.
+  kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      ref: ${{ steps.push.outputs.ref || steps.decide.outputs.ref }}
+    env:
+      KIT_REPOSITORY: docker.io/simonferquel/sbx-gha
+      KIT_TCK_VERSION: v3.0.0-m.14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide which kit the end-to-end jobs use
+        id: decide
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "ref=$KIT_REPOSITORY:runner-latest" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = pull_request ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] \
+             && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] \
+             && ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- kits; then
+            echo "candidate=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: kit-builder
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7 # v3.0.0-m.14
+        with:
+          version: ${{ env.KIT_TCK_VERSION }}
+          sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
+      - name: Push the candidate kit under an immutable tag and validate it
+        id: push
+        if: steps.decide.outputs.candidate == 'true'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          version=$(yq '.args.runnerVersion.default' kits/runner/runner.yaml)
+          tag="$KIT_REPOSITORY:runner-$version-${HEAD_SHA::7}"
+          if docker buildx imagetools inspect "$tag" > /dev/null 2>&1; then
+            echo "The candidate tag $tag exists already: it is not overwritten."
+            digest=$(docker buildx imagetools inspect "$tag" --format '{{ .Manifest.Digest }}')
+          else
+            docker buildx build --builder kit-builder kits/runner -f kits/runner/runner.yaml \
+              --platform linux/amd64,linux/arm64 --provenance=mode=min --push \
+              --metadata-file "$RUNNER_TEMP/runner-metadata.json" -t "$tag"
+            digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/runner-metadata.json")
+          fi
+          kit-tck validate "$KIT_REPOSITORY@$digest"
+          echo "ref=$tag" >> "$GITHUB_OUTPUT"
+
   end-to-end:
+    needs: kit
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -60,6 +132,7 @@ jobs:
           SBX_GHA_DOCKER_PAT: ${{ secrets.DOCKERHUB_TOKEN }}
           SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           SBX_GHA_E2E_BINARY: ${{ github.workspace }}/bin/sbx-gha
+          SBX_GHA_E2E_RUNNER_KIT: ${{ needs.kit.outputs.ref }}
         run: go test -tags e2e -count=1 -timeout 14m -v -run '^TestEndToEnd$' ./internal/e2e/
       - name: Delete what the test left behind
         if: always() && steps.credentials.outputs.available == 'true'
@@ -74,6 +147,7 @@ jobs:
   # pull the kit, and never reach the test or the controller. The pool is named e2e-local-<run id>, so it shares
   # no scale set, runner name or workflow run with the cloud job of the same run.
   end-to-end-local:
+    needs: kit
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -149,6 +223,7 @@ jobs:
           SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           SBX_GHA_E2E_SANDBOXES: local
           SBX_GHA_E2E_BINARY: ${{ github.workspace }}/bin/sbx-gha
+          SBX_GHA_E2E_RUNNER_KIT: ${{ needs.kit.outputs.ref }}
         run: go test -tags e2e -count=1 -timeout 14m -v -run '^TestEndToEnd$' ./internal/e2e/
       - name: Delete what the test left behind
         if: always() && steps.credentials.outputs.available == 'true'

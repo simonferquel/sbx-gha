@@ -18,6 +18,7 @@ import (
 const (
 	e2eRepository = "simonferquel-clanker/sbx-gha-e2e"
 	e2eRepoURL    = "https://github.com/" + e2eRepository
+	jobWorkflow   = "job.yml"
 	apiBase       = "https://api.github.com"
 )
 
@@ -25,13 +26,11 @@ const (
 // method, the path, the status and the message of the response, never a header.
 type githubAPI struct {
 	token string
-	// jobWorkflow is the file of the end-to-end repository that the test dispatches.
-	jobWorkflow string
-	http        *http.Client
+	http  *http.Client
 }
 
-func newGitHubAPI(token, jobWorkflow string) *githubAPI {
-	return &githubAPI{token: token, jobWorkflow: jobWorkflow, http: &http.Client{Timeout: 30 * time.Second}}
+func newGitHubAPI(token string) *githubAPI {
+	return &githubAPI{token: token, http: &http.Client{Timeout: 30 * time.Second}}
 }
 
 type workflowRun struct {
@@ -123,14 +122,14 @@ func (g *githubAPI) dispatch(ctx context.Context, runner, marker string, withAct
 		inputs["with_actions"] = "true"
 	}
 	body := map[string]any{"ref": "main", "inputs": inputs}
-	return g.do(ctx, http.MethodPost, g.repoPath("/actions/workflows/%s/dispatches", g.jobWorkflow), body, nil)
+	return g.do(ctx, http.MethodPost, g.repoPath("/actions/workflows/%s/dispatches", jobWorkflow), body, nil)
 }
 
 func (g *githubAPI) listRuns(ctx context.Context) ([]workflowRun, error) {
 	var page struct {
 		Runs []workflowRun `json:"workflow_runs"`
 	}
-	err := g.do(ctx, http.MethodGet, g.repoPath("/actions/workflows/%s/runs?event=workflow_dispatch&per_page=100", g.jobWorkflow), nil, &page)
+	err := g.do(ctx, http.MethodGet, g.repoPath("/actions/workflows/%s/runs?event=workflow_dispatch&per_page=100", jobWorkflow), nil, &page)
 	return page.Runs, err
 }
 

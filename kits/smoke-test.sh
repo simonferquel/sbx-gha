@@ -46,3 +46,11 @@ check "jq"                       jq --version
 check "BASH_ENV file exists"     test -f "$BASH_ENV"
 check "CA directory exists"      test -d /usr/local/share/ca-certificates
 '
+
+start_docker=$(docker image inspect --format '{{ index .Config.Labels "com.docker.sandboxes.start-docker" }}' "$image")
+if [ "$start_docker" = true ]; then
+  echo "ok   image carries the label that makes sbx start the Docker engine"
+else
+  echo "FAIL image carries the label that makes sbx start the Docker engine (got [$start_docker])" >&2
+  exit 1
+fi
