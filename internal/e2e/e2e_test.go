@@ -87,6 +87,14 @@ func (d sandboxDeployment) client(t *testing.T, creds credentials) *sandbox.Clie
 	return client
 }
 
+// poolPrefix keeps the pools, scale sets and runner names of a cloud run and of a local run of the same CI run apart.
+func (d sandboxDeployment) poolPrefix() string {
+	if d.local {
+		return "e2e-local-"
+	}
+	return "e2e-"
+}
+
 // configSection is the sandboxes section of the controller configuration.
 func (d sandboxDeployment) configSection() string {
 	if !d.local {
@@ -146,7 +154,7 @@ func newHarness(t *testing.T, cleaning bool) *harness {
 	t.Helper()
 	deployment := deploymentFromEnv(t)
 	creds := credentialsOrSkip(t, deployment)
-	pool := "e2e-" + runID(t, cleaning)
+	pool := deployment.poolPrefix() + runID(t, cleaning)
 	if len(pool) > config.MaxPoolNameLength {
 		t.Fatalf("pool name %q is longer than %d characters", pool, config.MaxPoolNameLength)
 	}
