@@ -202,6 +202,15 @@ SBX_GHA_E2E_RUN_ID=local-1781000000 go test -tags e2e -count=1 -run '^TestEndToE
 
 Lint and vet skip tagged files unless given the tag: use `go vet -tags e2e` and `golangci-lint run --build-tags e2e`.
 
+### Running it on local sandboxes
+
+Set `SBX_GHA_E2E_SANDBOXES=local` to run the test on the sandbox daemon of your machine instead of the cloud service
+(the default, `cloud`, is the only value CI uses). The configuration the test writes then has the `sandboxes` section,
+and its own inspection and cleanup of sandboxes use a local client. The Docker variables are not needed; only
+`SBX_GHA_GITHUB_TOKEN` is. `SBX_GHA_E2E_SANDBOXD_SOCKET` names the socket of the daemon when it is not at its default
+location. The daemon must meet the [prerequisites](operations.md#prerequisites). A value other than `cloud` or `local`,
+or a socket without `local`, fails the test. This path was added without a run on a real daemon.
+
 ### In CI
 
 `.github/workflows/e2e.yml` runs on pull requests that change `cmd/`, `internal/`, `kits/`, `go.mod`, `go.sum` or the workflow,

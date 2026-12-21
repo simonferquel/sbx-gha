@@ -1,6 +1,6 @@
 # Kits
 
-sbx-gha runners run in Docker cloud sandboxes composed from
+sbx-gha runners run in Docker sandboxes, cloud or [local](#on-local-sandboxes), composed from
 [sandbox kits](https://github.com/docker/sandbox-kit-spec): exactly one **workload** kit
 (the root filesystem) plus any number of **mixin** kits. This repository ships one kit, the base
 runner workload kit in `kits/runner`.
@@ -172,8 +172,16 @@ These are observations from 2026-12-17 against one Docker cloud account, not gua
 - The `**` egress rule and `long-running@1` were accepted. That account's default network policy is open,
   so behaviour on an account with a restrictive policy, where the rule may need approval, is not verified.
 
+## On local sandboxes
+
+With `sandboxes.deployment: local`, the sandbox daemon of the controller's machine pulls the kits. It accepts only
+OCI references to version 3 kits; a bare `docker.io/...` reference works. It pulls only from the sources of its
+`kit.allowedSources` setting, which defaults to `docker.io/` and `dhi.io/`, and with its own `sbx login`: the controller
+gives it no credential. See [local sandboxes](operations.md#local-sandboxes).
+
 ## Not yet verified
 
+- The base runner kit on a local sandbox daemon: nothing in this repository ran it there.
 - Architectures other than amd64.
 - Whether the bundled Node runtime of the runner trusts a proxy CA on an account that intercepts TLS (a restrictive
   network policy): the JavaScript actions of the end-to-end job made HTTPS requests successfully, but on an account whose

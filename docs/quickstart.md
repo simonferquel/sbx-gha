@@ -13,7 +13,9 @@ enterprises and GitHub Apps are described in the other pages and have not been e
   Docker and no inbound connection for its work: it polls GitHub and calls the sandbox service. Its optional
   HTTP endpoints listen on the address `listenAddress` names, a loopback address in this quick start.
 - A Docker account that can create cloud sandboxes, and a Docker personal access token for it. This
-  was checked on one account only; which token scopes are needed is not verified.
+  was checked on one account only; which token scopes are needed is not verified. This quick start uses the cloud
+  sandboxes; to run the sandboxes on the Docker sandbox daemon of the controller's own machine instead, with no Docker
+  credential, see [local sandboxes](operations.md#local-sandboxes).
 - A GitHub repository you administer. GitHub recommends using self-hosted runners only with private
   repositories
   ([source](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access)).
@@ -33,7 +35,7 @@ the version is the output of `git describe`, so on a clone without tags it is th
 ## Credentials
 
 The controller reads its credentials from three environment variables, never from a flag or the
-configuration file:
+configuration file (with local sandboxes, the two Docker ones are not needed):
 
 ```sh
 export SBX_GHA_DOCKER_USERNAME=<your Docker user name>
