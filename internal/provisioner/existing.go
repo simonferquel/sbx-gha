@@ -13,9 +13,9 @@ import (
 )
 
 // Existing finds the runner environments of a pool left by an earlier controller. A sandbox is reported
-// only when its name is the one of a runner of the pool and, once refreshed, it carries the labels
-// of this provisioner: the pool name, its own display name and, when Options.Installation is set, the
-// installation. The account holds sandboxes that have nothing to do with sbx-gha, and the name only
+// only when its name is the one of a runner of the pool and, once refreshed, it carries the markers
+// of this provisioner, which are labels or, with Options.MarkersInEnvironment, environment variables: the pool
+// name, its own display name and, when Options.Installation is set, the installation. The account holds sandboxes that have nothing to do with sbx-gha, and the name only
 // narrows the candidates. A name for which skip returns true is left out before any request is made
 // for it; skip may be nil.
 //
@@ -54,11 +54,11 @@ func (p *Provisioner) existingRunner(ctx context.Context, pool config.Pool, cand
 		return scaler.ExistingRunner{}, false, fmt.Errorf("refresh: %w", err)
 	}
 	name := candidate.DisplayName()
-	labels := candidate.Labels()
-	if labels[poolLabel] != pool.Name || labels[runnerLabel] != name {
+	markers := candidate.Markers()
+	if markers[poolLabel] != pool.Name || markers[runnerLabel] != name {
 		return scaler.ExistingRunner{}, false, nil
 	}
-	if p.opts.Installation != "" && labels[installationLabel] != p.opts.Installation {
+	if p.opts.Installation != "" && markers[installationLabel] != p.opts.Installation {
 		return scaler.ExistingRunner{}, false, nil
 	}
 

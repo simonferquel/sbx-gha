@@ -13,15 +13,21 @@ import (
 
 // poolSandboxes lists the sandboxes the controller created for the pool of this run. The Docker account has
 // many other sandboxes: one belongs to the run only when its display name is the pool name followed by
-// a dash and 8 hexadecimal characters, and, once refreshed, it carries the label sbx-gha-pool=<pool>.
+// a dash and 8 hexadecimal characters, and, once refreshed, it carries the label sbx-gha-pool=<pool>, or on a
+// local daemon, which refuses labels, the environment variable SBX_GHA_POOL=<pool>.
 type poolSandboxes struct {
 	client *sandbox.Client
 	pool   string
 	name   *regexp.Regexp
+	// markedByEnvironment is set for a local daemon.
+	markedByEnvironment bool
 }
 
-func newPoolSandboxes(client *sandbox.Client, pool string) *poolSandboxes {
-	return &poolSandboxes{client: client, pool: pool, name: regexp.MustCompile("^" + regexp.QuoteMeta(pool) + "-[0-9a-f]{8}$")}
+func newPoolSandboxes(client *sandbox.Client, pool string, markedByEnvironment bool) *poolSandboxes {
+	return &poolSandboxes{
+		client: client, pool: pool, markedByEnvironment: markedByEnvironment,
+		name: regexp.MustCompile("^" + regexp.QuoteMeta(pool) + "-[0-9a-f]{8}$"),
+	}
 }
 
 func (s *poolSandboxes) owns(ctx context.Context, found *sandbox.Sandbox) (bool, error) {
@@ -32,6 +38,9 @@ func (s *poolSandboxes) owns(ctx context.Context, found *sandbox.Sandbox) (bool,
 		return false, nil
 	} else if err != nil {
 		return false, err
+	}
+	if s.markedByEnvironment {
+		return found.Info().Environment["SBX_GHA_POOL"] == s.pool, nil
 	}
 	return found.Info().Labels["sbx-gha-pool"] == s.pool, nil
 }

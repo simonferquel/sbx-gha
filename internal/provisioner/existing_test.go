@@ -40,7 +40,7 @@ func (s *fakeListedSandbox) Refresh(context.Context) error {
 	return nil
 }
 
-func (s *fakeListedSandbox) Labels() map[string]string {
+func (s *fakeListedSandbox) Markers() map[string]string {
 	if !s.refreshed {
 		return nil
 	}

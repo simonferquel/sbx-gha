@@ -106,6 +106,7 @@ func provisionerOptions(cfg *config.Config, logger *slog.Logger) provisioner.Opt
 	return provisioner.Options{
 		Installation:           installationID(cfg.GitHub.URL),
 		WithoutSandboxDeadline: cfg.Sandboxes.Local(),
+		MarkersInEnvironment:   cfg.Sandboxes.Local(),
 		Logger:                 logger,
 	}
 }

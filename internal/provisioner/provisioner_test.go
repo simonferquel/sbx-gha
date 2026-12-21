@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -71,6 +72,32 @@ func TestStartWithoutSandboxDeadlineCreatesTheSandboxWithoutTimeLimit(t *testing
 
 	if spec := api.specs[0]; spec.Timeout != 0 || spec.OnTimeout != "" {
 		t.Errorf("timeout = %v, on timeout = %q, want neither", spec.Timeout, spec.OnTimeout)
+	}
+}
+
+func TestStartWithMarkersInEnvironmentCarriesThemAsVariablesAndNoLabels(t *testing.T) {
+	api := newFakeAPI()
+
+	mustStart(t, api, Options{MarkersInEnvironment: true, Installation: "inst-1"}, testRequest())
+
+	spec := api.specs[0]
+	want := map[string]string{"SBX_GHA_POOL": "linux", "SBX_GHA_RUNNER": "runner-1", "SBX_GHA_INSTALLATION": "inst-1"}
+	if !maps.Equal(spec.Environment, want) {
+		t.Errorf("environment = %v, want %v", spec.Environment, want)
+	}
+	if len(spec.Labels) != 0 {
+		t.Errorf("labels = %v, want none", spec.Labels)
+	}
+}
+
+func TestStartByDefaultCarriesTheMarkersAsLabelsAndNoEnvironment(t *testing.T) {
+	api := newFakeAPI()
+
+	mustStart(t, api, Options{Installation: "inst-1"}, testRequest())
+
+	spec := api.specs[0]
+	if len(spec.Labels) != 3 || len(spec.Environment) != 0 {
+		t.Errorf("labels = %v, environment = %v, want three labels and no environment", spec.Labels, spec.Environment)
 	}
 }
 

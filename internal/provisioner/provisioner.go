@@ -33,6 +33,10 @@ const (
 	runnerLabel       = "sbx-gha-runner"
 	installationLabel = "sbx-gha-installation"
 
+	poolVariable         = "SBX_GHA_POOL"
+	runnerVariable       = "SBX_GHA_RUNNER"
+	installationVariable = "SBX_GHA_INSTALLATION"
+
 	// Accepted by the service as an idempotency key: at most 128 of letters, digits and ._:-.
 	idempotencyKeyPrefix = "sbx-gha-create-"
 
@@ -55,6 +59,9 @@ type Options struct {
 	// daemon: the sandboxes are created without one, and the deadline the provisioner enforces on every
 	// runner is the only time limit.
 	WithoutSandboxDeadline bool
+	// MarkersInEnvironment says the deployment refuses labels, as the local daemon: the markers that identify
+	// the sandboxes of a runner are then environment variables of the sandbox instead.
+	MarkersInEnvironment bool
 	// Logger receives the logs. When nil, logs are discarded.
 	Logger *slog.Logger
 }
@@ -73,7 +80,7 @@ var _ scaler.Provisioner = (*Provisioner)(nil)
 // caller should build the client with a longer one (sandbox.WithClientPollInterval) to spare the
 // request budget of the account.
 func New(client *sandbox.Client, opts Options) *Provisioner {
-	return newProvisioner(sdkAPI{client}, opts)
+	return newProvisioner(sdkAPI{client: client, markersInEnvironment: opts.MarkersInEnvironment}, opts)
 }
 
 func newProvisioner(api sandboxAPI, opts Options) *Provisioner {
@@ -104,6 +111,10 @@ func (p *Provisioner) Start(ctx context.Context, req scaler.StartRequest) (scale
 	}
 	if p.opts.Installation != "" {
 		spec.Labels[installationLabel] = p.opts.Installation
+	}
+	if p.opts.MarkersInEnvironment {
+		spec.Environment = environmentFromMarkers(spec.Labels)
+		spec.Labels = nil
 	}
 	redact := redactor(req.JITConfig)
 	startedAt := time.Now()
@@ -138,6 +149,33 @@ func (p *Provisioner) discard(ctx context.Context, created sandboxHandle, redact
 	if err := created.Delete(ctx); err != nil && !isMissing(err) {
 		logger.Warn("delete sandbox after a failed runner start", "error", redact.describe(err))
 	}
+}
+
+// markerVariables maps each marker, named after its label, to the environment variable that carries it.
+var markerVariables = map[string]string{
+	poolLabel:         poolVariable,
+	runnerLabel:       runnerVariable,
+	installationLabel: installationVariable,
+}
+
+func environmentFromMarkers(markers map[string]string) map[string]string {
+	environment := make(map[string]string, len(markers))
+	for label, value := range markers {
+		environment[markerVariables[label]] = value
+	}
+	return environment
+}
+
+// markersFromEnvironment returns the markers an environment carries, named after their labels. The
+// environment of a sandbox holds more than the markers, such as the variables of its image and kits.
+func markersFromEnvironment(environment map[string]string) map[string]string {
+	markers := map[string]string{}
+	for label, variable := range markerVariables {
+		if value, ok := environment[variable]; ok {
+			markers[label] = value
+		}
+	}
+	return markers
 }
 
 func specFor(req scaler.StartRequest) (sandboxSpec, error) {

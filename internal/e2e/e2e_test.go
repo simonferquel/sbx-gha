@@ -159,7 +159,7 @@ func newHarness(t *testing.T, cleaning bool) *harness {
 		t.Fatalf("pool name %q is longer than %d characters", pool, config.MaxPoolNameLength)
 	}
 	t.Logf("pool: %s", pool)
-	return &harness{t: t, creds: creds, deployment: deployment, pool: pool, github: newGitHubAPI(creds.githubToken), sandboxes: newPoolSandboxes(deployment.client(t, creds), pool)}
+	return &harness{t: t, creds: creds, deployment: deployment, pool: pool, github: newGitHubAPI(creds.githubToken), sandboxes: newPoolSandboxes(deployment.client(t, creds), pool, deployment.local)}
 }
 
 func (h *harness) in(t *testing.T) *harness {

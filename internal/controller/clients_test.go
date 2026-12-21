@@ -146,15 +146,17 @@ func TestConnectToAMissingLocalDaemonNamesTheSocket(t *testing.T) {
 	}
 }
 
-func TestProvisionerOptionsKeepNoSandboxDeadlineOnlyForLocalSandboxes(t *testing.T) {
+func TestProvisionerOptionsAdaptToLocalSandboxesOnly(t *testing.T) {
 	for _, tt := range []struct {
 		deployment string
 		want       bool
 	}{{"", false}, {config.DeploymentCloud, false}, {config.DeploymentLocal, true}} {
 		cfg := &config.Config{Sandboxes: config.Sandboxes{Deployment: tt.deployment}}
 
-		if got := provisionerOptions(cfg, nil).WithoutSandboxDeadline; got != tt.want {
-			t.Errorf("deployment %q: WithoutSandboxDeadline = %v, want %v", tt.deployment, got, tt.want)
+		options := provisionerOptions(cfg, nil)
+		if options.WithoutSandboxDeadline != tt.want || options.MarkersInEnvironment != tt.want {
+			t.Errorf("deployment %q: WithoutSandboxDeadline = %v, MarkersInEnvironment = %v, want both %v",
+				tt.deployment, options.WithoutSandboxDeadline, options.MarkersInEnvironment, tt.want)
 		}
 	}
 }
