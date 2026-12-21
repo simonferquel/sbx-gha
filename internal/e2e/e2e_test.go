@@ -87,6 +87,23 @@ func (d sandboxDeployment) client(t *testing.T, creds credentials) *sandbox.Clie
 	return client
 }
 
+// jobWorkflow is the workflow the test dispatches. A local sandbox of sbx 0.57.0 has no Docker engine, so
+// it gets the job without the steps that need one.
+func (d sandboxDeployment) jobWorkflow() string {
+	if d.local {
+		return "job-local.yml"
+	}
+	return "job.yml"
+}
+
+// actionSteps are the steps of the job workflow that use actions and run when the job is dispatched with them.
+func (d sandboxDeployment) actionSteps() []string {
+	if d.local {
+		return actionStepsWithoutDocker
+	}
+	return append(slices.Clone(actionStepsWithoutDocker), "Run a container action")
+}
+
 // poolPrefix keeps the pools, scale sets and runner names of a cloud run and of a local run of the same CI run apart.
 func (d sandboxDeployment) poolPrefix() string {
 	if d.local {
@@ -159,7 +176,7 @@ func newHarness(t *testing.T, cleaning bool) *harness {
 		t.Fatalf("pool name %q is longer than %d characters", pool, config.MaxPoolNameLength)
 	}
 	t.Logf("pool: %s", pool)
-	return &harness{t: t, creds: creds, deployment: deployment, pool: pool, github: newGitHubAPI(creds.githubToken), sandboxes: newPoolSandboxes(deployment.client(t, creds), pool, deployment.local)}
+	return &harness{t: t, creds: creds, deployment: deployment, pool: pool, github: newGitHubAPI(creds.githubToken, deployment.jobWorkflow()), sandboxes: newPoolSandboxes(deployment.client(t, creds), pool, deployment.local)}
 }
 
 func (h *harness) in(t *testing.T) *harness {
@@ -351,8 +368,8 @@ func writeConfig(t *testing.T, deployment sandboxDeployment, pool string, settin
 	return path
 }
 
-// actionSteps are the steps of the job workflow that use actions and run when the job is dispatched with them.
-var actionSteps = []string{
+// actionStepsWithoutDocker are the steps that use actions and need no Docker engine.
+var actionStepsWithoutDocker = []string{
 	"Check out the repository",
 	"Show the checkout",
 	"Set up Go",
@@ -361,7 +378,6 @@ var actionSteps = []string{
 	"Write the probe files",
 	"Post Cache a directory",
 	"Upload an artifact",
-	"Run a container action",
 }
 
 type finishedJob struct {
@@ -570,7 +586,7 @@ func TestEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckSteps(jobs[0].steps, actionSteps); err != nil {
+		if err := CheckSteps(jobs[0].steps, h.deployment.actionSteps()); err != nil {
 			t.Error(err)
 		}
 		checkRunners(t, ctl, offset, jobs)

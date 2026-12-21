@@ -138,13 +138,17 @@ from the sources of its `kit.allowedSources` setting, which defaults to `docker.
   without one and does not renew any. Its own limit, `jobTimeout` (see [runner lifetime](#runner-lifetime)),
   is the only one. The sandboxes of a controller that never comes back are not deleted, and stay until a
   controller adopts and deletes them or they are deleted with the `sbx` command line.
-- **Sizes are checked against the host.** A pool `size` that asks for more CPUs or memory than the host has is
-  refused by the daemon at each creation, with `invalid_argument` on the field `resources`. The error is permanent:
-  every start of the pool fails and backs off, and `runner start failed` shows `(field resources)`. Choose a
-  smaller `size`, or none.
+- **Sizes are checked against the host.** A pool `size` whose memory is above the total memory of the host is refused by
+  the daemon at each creation, with `invalid_argument` on the field `resources` and the message "The request is
+  invalid."; the daemon's debug log gives the reason, for example "memory 16384m exceeds the host's total memory of
+  15.61GiB". Observed on a host with 4 CPUs and 16 GiB: `medium` was accepted, `large`, `xl` and `xxl` were refused.
+  Whether a CPU count above the host's is refused on its own was not observed. The error is permanent: every start of
+  the pool fails and backs off, and `runner start failed` shows `(field resources)`. Choose a smaller `size`, or none.
 - **`maxRunners` is the only guard against oversubscription.** The daemon does not check the total
   capacity: the sum of `maxRunners` over the pools is the most sandboxes the controller creates, whatever the
-  host can hold. When the daemon is out of capacity to execute a process it answers `429`, which makes the start fail and
+  host can hold. Observed on a host with 4 CPUs and 16 GiB: 16 `small` sandboxes were created without a refusal, and the
+  limit was the memory the sandboxes actually used, not a check: the host died when 14 sandboxes each held about
+  1.5 GB. When the daemon is out of capacity to execute a process it answers `429`, which makes the start fail and
   retry after a delay.
 - **No labels.** The daemon refuses any label set by the caller when a sandbox is created, and reports the refusal as an
   invalid `kits` field (HTTP 400). The three markers that identify a runner sandbox, which are labels on the cloud
