@@ -110,11 +110,10 @@ jobs:
       - name: Build the controller
         if: steps.credentials.outputs.available == 'true'
         run: make build
-      - name: Allow the sandbox runtime on this runner
+      - name: Give the runner user access to /dev/kvm
         if: steps.credentials.outputs.available == 'true'
         run: |
           sudo chmod 666 /dev/kvm
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Install sbx
         if: steps.credentials.outputs.available == 'true'
         env:

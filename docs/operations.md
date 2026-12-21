@@ -80,8 +80,13 @@ sandboxes:
 
 ### Prerequisites
 
-- `sbx` 0.57.0 or later, with the Runtime backend turned on (`feature.runtime-backend`): the daemon serves the
-  `/v0` API only with it, and answers `503` to the creation of a sandbox without it.
+- `sbx` 0.57.0 or later, with the Runtime backend turned on: the daemon serves the `/v0` API only with it, and
+  answers `503` to the creation of a sandbox without it. On 0.57.0 the daemon started and served `/v0` only with both
+  `DOCKER_SANDBOXES_FEATURE_RUNTIME_BACKEND=true` and `DOCKER_SANDBOXES_ALLOW_EXPERIMENTAL_FEATURES=true` in its
+  environment: with neither, or only the first, it exited with `ensure daemon: daemon exited unexpectedly`. Other ways to
+  turn the backend on, such as the `feature.runtime-backend` setting, were not tried. The recipe below is what the CI job does.
+- KVM: the daemon runs the sandboxes in virtual machines, so `/dev/kvm` must exist and be usable by the user the daemon
+  runs as. The CI job runs `sudo chmod 666 /dev/kvm`.
 - `sbx login`, done as the user the daemon runs as. The daemon admits a request only when it holds a login (`401`
   otherwise), and pulls the kits with that login. The controller sends no credential to the daemon and gives it none, so
   `SBX_GHA_DOCKER_USERNAME` and `SBX_GHA_DOCKER_PAT` are not needed and are not read. `SBX_GHA_GITHUB_TOKEN` or the
@@ -92,6 +97,25 @@ sandboxes:
   (`\\.\pipe\<name>`); that case is handled by the SDK and was not exercised.
 
 `sbx-gha config validate` checks the shape of the section, not the socket: a wrong path is reported by `sbx-gha run`.
+
+The recipe that ran, as the CI job `end-to-end-local` does it on `ubuntu-latest` (Ubuntu 26.04), with the Docker Hub token
+read from the environment and given on standard input:
+
+```sh
+export DOCKER_SANDBOXES_FEATURE_RUNTIME_BACKEND=true DOCKER_SANDBOXES_ALLOW_EXPERIMENTAL_FEATURES=true \
+       DOCKER_SANDBOXES_DISABLE_UNLEASH=true DOCKER_CI=true DOCKER_HOST=
+sudo chmod 666 /dev/kvm
+gh release download v0.57.0 -R docker/sbx-releases -p DockerSandboxes-linux-amd64-ubuntu2604.deb   # sha256 checked
+sudo apt-get install -y ./DockerSandboxes-linux-amd64-ubuntu2604.deb
+printf '%s' "$DOCKERHUB_TOKEN" | sbx --no-input login --username "$DOCKERHUB_USERNAME" --password-stdin
+sbx --no-input policy init balanced
+sbx --no-input daemon restart
+sbx daemon status --format json | jq -r .socket      # the socket to give to sandboxes.socket
+```
+
+`DISABLE_UNLEASH`, `DOCKER_CI` and an empty `DOCKER_HOST` come from the same set-up and were not tested one by one; whether
+they are needed was not checked. The daemon takes the variables from the environment of the command that starts it, here
+`sbx daemon restart`.
 
 ### Start-up check
 
@@ -122,6 +146,13 @@ from the sources of its `kit.allowedSources` setting, which defaults to `docker.
   capacity: the sum of `maxRunners` over the pools is the most sandboxes the controller creates, whatever the
   host can hold. When the daemon is out of capacity to execute a process it answers `429`, which makes the start fail and
   retry after a delay.
+- **No labels.** The daemon refuses any label set by the caller when a sandbox is created, and reports the refusal as an
+  invalid `kits` field (HTTP 400). The three markers that identify a runner sandbox, which are labels on the cloud
+  service, are environment variables of the sandbox here: `SBX_GHA_POOL` (the pool name), `SBX_GHA_RUNNER` (the runner
+  name) and `SBX_GHA_INSTALLATION` (an identifier of the GitHub target). Adoption and the orphan cleanup read them back the
+  same way as the labels, and still require all three to match: a sandbox that does not carry them is never adopted
+  or deleted, even when its name looks like a runner's. **Every process in the sandbox, the jobs of the workflow
+  included, sees these variables.** None of them is secret.
 - **Pool names** may contain only letters, digits and hyphens and must start with a letter or digit, because the
   name of a runner is the hostname of its sandbox. A pool named with an underscore is refused when the file is loaded.
 - Reading the process of a stopped sandbox starts that sandbox again, and the daemon forgets its processes when it
@@ -427,7 +458,7 @@ problems on stderr when the file cannot be read or is invalid; with 2 for a wron
 - For each pool, at start and every 5 minutes, the controller lists every sandbox of the Docker account (of the daemon,
   with local sandboxes), because the service has no prefix or label filter. For each sandbox named like a runner of the pool
   that the pool does not already track, it makes one more request, and another for each of those that
-  carries the controller's labels. In steady state, when the pool tracks all its runners, a pass costs the
+  carries the controller's markers. In steady state, when the pool tracks all its runners, a pass costs the
   listing only.
 - An adopted runner's time limit counts from its adoption, because the start of its job is unknown, but never from
   later than `jobTimeout` after the creation of its sandbox. A runner whose job started before the restart may
@@ -444,7 +475,8 @@ problems on stderr when the file cannot be read or is invalid; with 2 for a wron
 - Two controllers serving the same pool of the same GitHub target are not supported: they would fight
   over the same runners, and the one that does not track a runner deletes it as an orphan after
   15 minutes. The same pool name on different GitHub targets is safe, even on one Docker account:
-  sandboxes carry a label identifying the GitHub target, and a sandbox without it is never adopted or deleted.
+  sandboxes carry a marker (a label, or an environment variable with local sandboxes) identifying the GitHub target,
+  and a sandbox without it is never adopted or deleted.
 - Starting a controller soon after another one stopped may find the previous message session still
   open on the service. On 2026-12-18, in one run of the end-to-end test on one account, a controller started right
   after its predecessor exited opened its session at once ([development](development.md#observed-timings)); the retry

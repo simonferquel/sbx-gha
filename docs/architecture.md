@@ -23,7 +23,7 @@ assigned to each pool and creates or deletes sandboxes to match. It keeps no dat
    (`controller.maxConcurrentCreates`) bounds the starts in flight. The goroutine:
    - asks GitHub for a just-in-time (JIT) runner config, a single-use registration,
      for a runner named `<pool>-<8 random hex digits>`;
-   - creates a sandbox from the pool's kits, with labels, a display name
+   - creates a sandbox from the pool's kits, with its markers (labels on the cloud service), a display name
      `<pool>-<random>`, and, on the cloud service, a server-side timeout set to delete the sandbox, as a leak guard;
    - starts the runner process in the sandbox, passing the JIT config in the process
      environment only.
@@ -66,7 +66,10 @@ machine the controller runs on: the SDK offers both behind the same client, and 
   display name is the runner name, and its labels are `sbx-gha-pool` (the pool name),
   `sbx-gha-runner` (the runner name) and `sbx-gha-installation`, an identifier of the GitHub target:
   the first 16 hexadecimal characters of the SHA-256 of the configured `github.url`, lower-cased and
-  without a trailing slash. The creation carries an idempotency key derived from the
+  without a trailing slash. The local daemon refuses any label set by the caller (and reports it as a refused
+  kit), so with the local deployment the sandbox carries no labels and these three values, the markers, are the
+  environment variables `SBX_GHA_POOL`, `SBX_GHA_RUNNER` and `SBX_GHA_INSTALLATION` instead; every process of the
+  sandbox, workflow jobs included, sees them, and none is secret. The creation carries an idempotency key derived from the
   runner name, so a retried request cannot create a second sandbox. The secrets that the account
   marks as default are not bound to the sandbox, because it runs workflow code.
 - **Time limit.** On the cloud service, the sandbox has a time limit equal to the pool's `jobTimeout`, with the action
@@ -110,9 +113,9 @@ machine the controller runs on: the SDK offers both behind the same client, and 
   left. The service has no prefix or label filter for sandboxes, and its list carries no labels, so the
   provisioner lists every sandbox of the account, keeps those whose display name is
   `<pool name>-<8 lowercase hex digits>`, refreshes each of them, and keeps only those that carry all three
-  labels: `sbx-gha-pool` equal to the pool name, `sbx-gha-runner` equal to their own display name, and
+  markers (labels, or the environment variables above with local sandboxes, whose other variables are ignored): `sbx-gha-pool` equal to the pool name, `sbx-gha-runner` equal to their own display name, and
   `sbx-gha-installation` equal to the one of this controller. The rule is the name pattern plus the three
-  labels, and the name is only a pre-filter: the account holds sandboxes unrelated to sbx-gha, and
+  markers, and the name is only a pre-filter: the account holds sandboxes unrelated to sbx-gha, and
   other installations of sbx-gha, which may serve a pool of the same name for another GitHub
   target. Nothing else is ever returned, so nothing else is ever deleted. The caller can pass a function
   naming the runners to skip, which are left out before any request is made for them, so that a runner
@@ -134,7 +137,7 @@ machine the controller runs on: the SDK offers both behind the same client, and 
 ## State
 
 There is no database. State is rebuilt from two sources: GitHub (the scale set and its
-runners) and the sandboxes that carry the controller's labels. On shutdown the controller stops starting
+runners) and the sandboxes that carry the controller's markers (labels, or environment variables on local sandboxes). On shutdown the controller stops starting
 runners and leaves the sandboxes, the runners and the scale set in place.
 
 **Adoption at start.** For each pool, once its scale set exists and before its first message session
@@ -206,9 +209,10 @@ customization mechanism.
   the output of a runner that failed.
 - Two controllers serving the same pool of the same GitHub target are not supported: they would fight
   over the same runners, and the one that does not track a runner treats it as an orphan after
-  15 minutes. The same pool name on different GitHub targets is safe, because the installation label
+  15 minutes. The same pool name on different GitHub targets is safe, because the installation marker
   keeps their sandboxes apart.
-- Local sandboxes have no server-side deadline, do not check the total capacity of the host (`maxRunners` is the only
+- Local sandboxes carry no labels, because the daemon refuses them; the markers are environment variables that the jobs
+  can read. Local sandboxes have no server-side deadline, do not check the total capacity of the host (`maxRunners` is the only
   guard), refuse a size larger than the host, and need pool names that are valid hostnames. The sandboxes of a controller
   that never comes back stay until they are deleted by hand. See [operations](operations.md#what-differs-from-the-cloud-service).
 - Not in the first version: several controller replicas per pool, macOS and Windows runners,
