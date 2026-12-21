@@ -33,6 +33,9 @@ type explicitFields struct {
 	Controller struct {
 		MaxConcurrentCreates *int `yaml:"maxConcurrentCreates"`
 	} `yaml:"controller"`
+	Sandboxes struct {
+		Deployment *string `yaml:"deployment"`
+	} `yaml:"sandboxes"`
 	Pools []struct {
 		JobTimeout yaml.Node `yaml:"jobTimeout"`
 	} `yaml:"pools"`
@@ -63,6 +66,9 @@ func decode(data []byte) (*Config, error) {
 func applyDefaults(cfg *Config, explicit explicitFields) {
 	if explicit.Controller.MaxConcurrentCreates == nil {
 		cfg.Controller.MaxConcurrentCreates = DefaultMaxConcurrentCreates
+	}
+	if explicit.Sandboxes.Deployment == nil {
+		cfg.Sandboxes.Deployment = DeploymentCloud
 	}
 	for i := range cfg.Pools {
 		jobTimeout := explicit.Pools[i].JobTimeout

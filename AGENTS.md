@@ -1,7 +1,7 @@
 # AGENTS.md
 
 sbx-gha runs a scalable fleet of ephemeral GitHub Actions self-hosted runners.
-Each runner lives in its own Docker cloud sandbox, runs exactly one job, and is
+Each runner lives in its own Docker sandbox (cloud or local), runs exactly one job, and is
 then deleted. Runner environments are customized with sandbox kits. It is
 written in Go and ships as a single binary, `sbx-gha`.
 

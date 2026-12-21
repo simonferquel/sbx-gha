@@ -21,8 +21,8 @@ headers, so credentials sent in headers do not show up in them.
 
 | Variable | Needed when | Content |
 |----------|-------------|---------|
-| `SBX_GHA_DOCKER_USERNAME` | always | Docker Hub user name of the account that owns the sandboxes |
-| `SBX_GHA_DOCKER_PAT` | always | Docker personal access token of that account |
+| `SBX_GHA_DOCKER_USERNAME` | `sandboxes.deployment` is `cloud`, the default | Docker Hub user name of the account that owns the sandboxes |
+| `SBX_GHA_DOCKER_PAT` | `sandboxes.deployment` is `cloud`, the default | Docker personal access token of that account |
 | `SBX_GHA_GITHUB_TOKEN` | the configuration has no `github.app` section | GitHub personal access token |
 
 With a `github.app` section, the controller authenticates as that GitHub App instead: the client ID and
@@ -55,7 +55,7 @@ controller needs Actions. Organization and enterprise scopes, and GitHub Apps, h
 
 ### Docker credentials
 
-The controller creates sandboxes on the Docker cloud sandbox service with the user name and personal
+With the default `cloud` deployment, the controller creates sandboxes on the Docker cloud sandbox service with the user name and personal
 access token, set in `SBX_GHA_DOCKER_USERNAME` and `SBX_GHA_DOCKER_PAT`. Everything that ran so far ran on one
 Docker account. The scopes the token needs are not verified, and nothing else is known about what an account needs
 to create cloud sandboxes. The credentials are first used right after
@@ -63,7 +63,137 @@ to create cloud sandboxes. The credentials are first used right after
 From the code, not observed: Docker credentials that the service rejects make that listing fail, so the pool logs
 `pool listener stopped, restarting` again and again with an error beginning `adopt existing runners`, `/readyz`
 answers `503`, and no runner starts (see [failures and restarts](#failures-and-restarts)); it is not a start-up error. Sandbox operations are polled every 2 seconds to keep the request rate of the fleet
-well under the 2500 requests per minute the service allows per account.
+well under the 2500 requests per minute the service allows per account. With the `local` deployment the controller
+needs no Docker credential and does not read these variables, see [local sandboxes](#local-sandboxes).
+
+## Local sandboxes
+
+With `sandboxes.deployment: local` in the [configuration](configuration.md), the runner sandboxes are created on the
+sandbox daemon (`sandboxd`) of the machine the controller runs on, through the same API and SDK as the cloud
+sandboxes. One deployment serves every pool of a controller.
+
+```yaml
+sandboxes:
+  deployment: local
+  socket: /path/to/sandboxd.sock   # optional: without it, the default location of the daemon
+```
+
+### Prerequisites
+
+- `sbx` 0.57.0 or later, with the Runtime backend turned on: the daemon serves the `/v0` API only with it, and
+  answers `503` to the creation of a sandbox without it. On 0.57.0 the daemon started and served `/v0` only with both
+  `DOCKER_SANDBOXES_FEATURE_RUNTIME_BACKEND=true` and `DOCKER_SANDBOXES_ALLOW_EXPERIMENTAL_FEATURES=true` in its
+  environment: with neither, or only the first, it exited with `ensure daemon: daemon exited unexpectedly`. Other ways to
+  turn the backend on, such as the `feature.runtime-backend` setting, were not tried. The recipe below is what the CI job does.
+- KVM: the daemon runs the sandboxes in virtual machines, so `/dev/kvm` must exist and be usable by the user the daemon
+  runs as. The CI job runs `sudo chmod 666 /dev/kvm`.
+- `sbx login`, done as the user the daemon runs as. The daemon admits a request only when it holds a login (`401`
+  otherwise), and pulls the kits with that login. The controller sends no credential to the daemon and gives it none, so
+  `SBX_GHA_DOCKER_USERNAME` and `SBX_GHA_DOCKER_PAT` are not needed and are not read. `SBX_GHA_GITHUB_TOKEN` or the
+  GitHub App key is still needed.
+- `sbx policy init`, once.
+- A socket the controller can open. `sbx daemon status --json` shows where the daemon listens; set it as
+  `sandboxes.socket` when it is not at the default location. On Windows the socket is a named pipe
+  (`\\.\pipe\<name>`); that case is handled by the SDK and was not exercised.
+
+`sbx-gha config validate` checks the shape of the section, not the socket: a wrong path is reported by `sbx-gha run`.
+
+The recipe that ran, as the CI job `end-to-end-local` does it on `ubuntu-latest` (Ubuntu 26.04), with the Docker Hub token
+read from the environment and given on standard input:
+
+```sh
+export DOCKER_SANDBOXES_FEATURE_RUNTIME_BACKEND=true DOCKER_SANDBOXES_ALLOW_EXPERIMENTAL_FEATURES=true \
+       DOCKER_SANDBOXES_DISABLE_UNLEASH=true DOCKER_CI=true DOCKER_HOST=
+sudo chmod 666 /dev/kvm
+gh release download v0.57.0 -R docker/sbx-releases -p DockerSandboxes-linux-amd64-ubuntu2604.deb   # sha256 checked
+sudo apt-get install -y ./DockerSandboxes-linux-amd64-ubuntu2604.deb
+printf '%s' "$DOCKERHUB_TOKEN" | sbx --no-input login --username "$DOCKERHUB_USERNAME" --password-stdin
+sbx --no-input policy init balanced
+sbx --no-input daemon restart
+sbx daemon status --format json | jq -r .socket      # the socket to give to sandboxes.socket
+```
+
+`DISABLE_UNLEASH`, `DOCKER_CI` and an empty `DOCKER_HOST` come from the same set-up and were not tested one by one; whether
+they are needed was not checked. The daemon takes the variables from the environment of the command that starts it, here
+`sbx daemon restart`.
+
+### Start-up check
+
+With `local`, `sbx-gha run` makes one request to the daemon before it starts the pools, a listing of one
+sandbox. When the daemon cannot be reached, holds no login or does not serve the API, the command exits with
+code 1 and a message that names the socket and what to check: the daemon running with the Runtime backend,
+`sbx login`, and `sbx policy init`. The wait for an unreachable socket is bounded at 30 seconds. The check
+cannot tell that the Runtime backend is off when only the creation of a sandbox is refused: the pool then logs
+`runner start failed` with the `503`, and retries.
+
+### Kits
+
+Kits must be OCI references to version 3 kits; a bare `docker.io/...` reference is accepted. The daemon only pulls
+from the sources of its `kit.allowedSources` setting, which defaults to `docker.io/` and `dhi.io/`. See
+[kits](kits.md#on-local-sandboxes).
+
+### What differs from the cloud service
+
+- **No server-side deadline.** The local daemon has no sandbox time limit: the controller creates the sandboxes
+  without one and does not renew any. Its own limit, `jobTimeout` (see [runner lifetime](#runner-lifetime)),
+  is the only one. The sandboxes of a controller that never comes back are not deleted, and stay until a
+  controller adopts and deletes them or they are deleted with the `sbx` command line.
+- **Sizes are checked against the host.** A pool `size` whose memory is above the total memory of the host is refused by
+  the daemon at each creation, with `invalid_argument` on the field `resources` and the message "The request is
+  invalid."; the daemon's debug log gives the reason, for example "memory 16384m exceeds the host's total memory of
+  15.61GiB". Observed on a host with 4 CPUs and 16 GiB: `medium` was accepted, `large`, `xl` and `xxl` were refused.
+  Whether a CPU count above the host's is refused on its own was not observed. The error is permanent: every start of
+  the pool fails and backs off, and `runner start failed` shows `(field resources)`. Choose a smaller `size`, or none.
+- **`maxRunners` is the only guard against oversubscription.** The daemon does not check the total
+  capacity: the sum of `maxRunners` over the pools is the most sandboxes the controller creates, whatever the
+  host can hold. Observed on a host with 4 CPUs and 16 GiB: 16 `small` sandboxes were created without a refusal, and the
+  limit was the memory the sandboxes actually used, not a check: the host died when 14 sandboxes each held about
+  1.5 GB. When the daemon is out of capacity to execute a process it answers `429`, which makes the start fail and
+  retry after a delay.
+- **The Docker engine** of a local sandbox is started by sbx 0.57.0 only for a workload image that carries the label
+  `com.docker.sandboxes.start-docker="true"`, which the runner kit of this repository has. A kit without it gives a sandbox with no
+  engine: `docker run`, `docker build` and container actions fail, and a workflow with a `docker://` step fails in "Set up
+  job". See [kits](kits.md#the-docker-engine-on-local-sandboxes) for what was observed.
+- **No labels.** The daemon refuses any label set by the caller when a sandbox is created, and reports the refusal as an
+  invalid `kits` field (HTTP 400). The three markers that identify a runner sandbox, which are labels on the cloud
+  service, are environment variables of the sandbox here: `SBX_GHA_POOL` (the pool name), `SBX_GHA_RUNNER` (the runner
+  name) and `SBX_GHA_INSTALLATION` (an identifier of the GitHub target). Adoption and the orphan cleanup read them back the
+  same way as the labels, and still require all three to match: a sandbox that does not carry them is never adopted
+  or deleted, even when its name looks like a runner's. **Every process in the sandbox, the jobs of the workflow
+  included, sees these variables.** None of them is secret.
+- **Pool names** may contain only letters, digits and hyphens and must start with a letter or digit, because the
+  name of a runner is the hostname of its sandbox. A pool named with an underscore is refused when the file is loaded.
+- Reading the process of a stopped sandbox starts that sandbox again, and the daemon forgets its processes when it
+  restarts. A runner whose process the controller cannot find any more is deleted by the adoption of the next controller.
+- Idempotency keys are kept by the daemon in memory only: a daemon restart loses them.
+
+### The daemon log and the JIT config
+
+The controller gives each runner its just-in-time config as the environment of the process it starts in the sandbox, through the daemon.
+At the daemon's default log level, which the CI job uses, `daemon.log` records that request as an access line with its size and
+status and not its body: in the last 300 lines of the daemon log that two failed CI runs printed, each with the line of a
+process start (`POST /v0/sandboxes/<id>/processes`, a request of about 4 KB), nothing held `ACTIONS_RUNNER_INPUT_JITCONFIG`. Whether a higher log level (for example `sbx daemon log-level set all debug`) records the
+environment of a started process was not checked: do not raise the level on a host where that file is shared or kept, and treat the
+log of a daemon at a higher level as possibly holding the JIT config, which is a single-use registration of a runner.
+
+### What was verified
+
+On 2026-12-21, in CI, on a GitHub-hosted `ubuntu-latest` runner (Ubuntu 26.04, 4 CPUs, about 16 GiB) with `sbx` 0.57.0
+(`v0.57.0`, build 49778848696.1, the package `DockerSandboxes-linux-amd64-ubuntu2604.deb` of docker/sbx-releases), installed and
+started as in the recipe above, the [end-to-end test](development.md#end-to-end-test) passed on local sandboxes: a job, two jobs at
+once, and a controller restart whose successor adopted the warm runner by its environment markers and ran a job on it, then
+the cleanup, which finds the sandboxes of the run by the same markers. The jobs ran the same workflow as on the cloud service,
+`docker run`, `docker build` and a container action included, on the runner kit with the label that makes sbx start the Docker
+engine, see [kits](kits.md#the-docker-engine-on-local-sandboxes). Each pool had `size: small` and two runners at most. The
+same CI run passed on the cloud service.
+
+What that run did not exercise: the orphan cleanup, a controller that is killed, several pools, a size larger than the host,
+the `429` of a daemon out of capacity, a daemon restart (the idempotency keys and the process records it loses), a local
+sandbox whose process cannot be found, a restrictive policy of the daemon, an arm64 host, and anything on Windows, where the named pipe of
+the daemon is handled by the SDK and was never run. The size, capacity and label behaviours above were observed on the same
+CI hosts with `sbx` 0.57.0 by raw requests to the daemon, outside the test. The unit tests run against a fake daemon, a Unix
+socket server that serves the features of a local `sandboxd` 0.57.0; they cover the SDK path (no `timeout_seconds`,
+no `on_timeout`, no label, the markers in the environment, no credential), the start-up check and the configuration rules.
 
 ## Choosing the pool in a workflow
 
@@ -245,8 +375,10 @@ each long poll with the number of assigned jobs.
 
 The controller stops a hung job by deleting its sandbox once the runner is older than the pool's
 `jobTimeout`, counted from the creation of the sandbox or, when the runner has taken a job, from the
-start of that job. An idle warm runner is replaced after `jobTimeout`. The sandbox's own time limit only
-covers sandboxes that no controller watches.
+start of that job. An idle warm runner is replaced after `jobTimeout`. On the cloud service, the sandbox's own
+time limit only covers sandboxes that no controller watches; local sandboxes have no such limit, see
+[local sandboxes](#what-differs-from-the-cloud-service). A runner adopted after a restart is limited as described in
+[known limits](#known-limits).
 
 ## Signals and shutdown
 
@@ -255,7 +387,7 @@ goroutines, closes the message sessions and exits with code 0. A second signal e
 code 1, without cleanup.
 
 Shutdown does not delete anything: runners stay registered, their sandboxes keep running until their
-time limit deletes them, and the scale sets stay in place. The next controller adopts the runners
+time limit deletes them (on local sandboxes, which have none, the next controller does), and the scale sets stay in place. The next controller adopts the runners
 that are still running and deletes the others.
 
 ## Running as a long-lived process
@@ -332,7 +464,7 @@ Stop the controller with SIGTERM (`systemctl stop sbx-gha` for the unit above), 
 again with the same configuration. At start, the new process adopts the runners that are still running and
 deletes the ones that are not, so idle warm runners carry over; adopting an idle runner was checked against the
 real services. A runner that is running a job when the old process stops keeps running. The new process counts an adopted runner
-as idle, and its time limit counts from the adoption (see [known limits](#known-limits)); it marks the runner busy
+as idle, and its time limit counts from the adoption, at the latest one `jobTimeout` after the creation of its sandbox (see [known limits](#known-limits)); it marks the runner busy
 only if a scale-down tries to remove it and GitHub answers that it has a job (the log line `runner has a job, keeping it`).
 Not verified on the real services: a restart while a job runs, jobs that were queued while no controller ran, and
 runners started by a different version of the controller.
@@ -342,7 +474,7 @@ runners started by a different version of the controller.
 | Code | Meaning |
 |------|---------|
 | 0 | Clean shutdown, or `--help` |
-| 1 | Invalid configuration, missing credential, a client that could not be created, or an HTTP address that could not be bound |
+| 1 | Invalid configuration, missing credential, a client that could not be created, a local sandbox daemon that cannot be used, or an HTTP address that could not be bound |
 | 2 | Wrong command line, including an invalid `--log-format` or `--log-level` |
 
 `sbx-gha config validate --config <path>` exits with 0 and prints `<path>: configuration is valid`; with 1 and the
@@ -350,21 +482,28 @@ problems on stderr when the file cannot be read or is invalid; with 2 for a wron
 
 ## Known limits
 
-- For each pool, at start and every 5 minutes, the controller lists every sandbox of the Docker account,
-  because the service has no prefix or label filter. For each sandbox named like a runner of the pool
+- For each pool, at start and every 5 minutes, the controller lists every sandbox of the Docker account (of the daemon,
+  with local sandboxes), because the service has no prefix or label filter. For each sandbox named like a runner of the pool
   that the pool does not already track, it makes one more request, and another for each of those that
-  carries the controller's labels. In steady state, when the pool tracks all its runners, a pass costs the
+  carries the controller's markers. In steady state, when the pool tracks all its runners, a pass costs the
   listing only.
-- An adopted runner's time limit counts from its adoption, so a runner whose job started before the
-  restart may run up to its `jobTimeout` after the restart. A runner adopted idle that then takes a
-  job gets a fresh limit from the start of the job.
+- An adopted runner's time limit counts from its adoption, because the start of its job is unknown, but never from
+  later than `jobTimeout` after the creation of its sandbox. A runner whose job started before the restart may
+  therefore run up to its `jobTimeout` after the restart, within `createdAt + 2 × jobTimeout`: an idle runner is
+  replaced after `jobTimeout`, so a job starts at the latest then and may run for `jobTimeout`. A restart loop cannot
+  extend the life of a sandbox beyond that bound, and a sandbox already past it is deleted as soon as it is adopted. A
+  runner adopted idle that then takes a job gets a fresh limit from the start of the job. The bound does not cover one
+  case: a job assigned while no controller was running, to a runner that had idled past `jobTimeout`, can be cut
+  before it has run for `jobTimeout`. On the cloud service the sandbox's own time limit already deletes such a runner
+  at `createdAt + jobTimeout`. The rule is the same for both deployments.
 - The scale set of a pool is looked up or created until that first succeeds, and not again. If it is
   deleted on GitHub while the controller runs, the pool retries every minute against the deleted
   scale set until the controller is restarted.
 - Two controllers serving the same pool of the same GitHub target are not supported: they would fight
   over the same runners, and the one that does not track a runner deletes it as an orphan after
   15 minutes. The same pool name on different GitHub targets is safe, even on one Docker account:
-  sandboxes carry a label identifying the GitHub target, and a sandbox without it is never adopted or deleted.
+  sandboxes carry a marker (a label, or an environment variable with local sandboxes) identifying the GitHub target,
+  and a sandbox without it is never adopted or deleted.
 - Starting a controller soon after another one stopped may find the previous message session still
   open on the service. On 2026-12-18, in one run of the end-to-end test on one account, a controller started right
   after its predecessor exited opened its session at once ([development](development.md#observed-timings)); the retry

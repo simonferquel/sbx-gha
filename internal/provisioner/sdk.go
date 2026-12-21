@@ -13,10 +13,12 @@ import (
 // are opaque, so they are described by plain structs that tests can inspect.
 
 type sandboxSpec struct {
-	DisplayName    string
-	Kits           []config.Kit
-	Size           sandbox.Size
-	Labels         map[string]string
+	DisplayName string
+	Kits        []config.Kit
+	Size        sandbox.Size
+	Labels      map[string]string
+	// Environment is set instead of Labels by the deployments that refuse labels.
+	Environment    map[string]string
 	Timeout        time.Duration
 	OnTimeout      sandbox.OnTimeout
 	IdempotencyKey string
@@ -44,7 +46,7 @@ type processOutput struct {
 type sandboxAPI interface {
 	Create(ctx context.Context, spec sandboxSpec) (sandboxHandle, error)
 	// List returns every sandbox of the account. The service cannot filter by name prefix or by label,
-	// and the entries carry no labels until they are refreshed.
+	// and the entries carry no markers until they are refreshed.
 	List(ctx context.Context) ([]listedSandbox, error)
 }
 
@@ -53,9 +55,11 @@ type listedSandbox interface {
 	sandboxHandle
 	DisplayName() string
 	CreatedAt() time.Time
-	// Refresh loads what List leaves out, the labels in particular.
+	// Refresh loads what List leaves out, the markers in particular.
 	Refresh(ctx context.Context) error
-	Labels() map[string]string
+	// Markers returns the values that identify the runner sandboxes of a provisioner, under the names of
+	// the labels, whether the deployment keeps them as labels or in the environment.
+	Markers() map[string]string
 	// FindProcess returns the process started with the tag and whether it is running, or a nil handle when there is none.
 	FindProcess(ctx context.Context, tag string) (process processHandle, running bool, err error)
 }
@@ -76,16 +80,28 @@ type processHandle interface {
 // of the output: it bounds the read whether a sequence number counts a chunk or a byte.
 const outputWindow = 64
 
-type sdkAPI struct{ client *sandbox.Client }
+type sdkAPI struct {
+	client               *sandbox.Client
+	markersInEnvironment bool
+}
 
 func (a sdkAPI) Create(ctx context.Context, spec sandboxSpec) (sandboxHandle, error) {
 	options := []sandbox.CreateOption{
 		sandbox.WithCreateDisplayName(spec.DisplayName),
 		sandbox.WithIdempotencyKey(spec.IdempotencyKey),
-		sandbox.WithSpecLabels(spec.Labels),
-		sandbox.WithSpecTimeout(spec.Timeout),
-		sandbox.WithSpecOnTimeout(spec.OnTimeout),
 		sandbox.WithSpecSize(spec.Size),
+	}
+	if len(spec.Labels) > 0 {
+		options = append(options, sandbox.WithSpecLabels(spec.Labels))
+	}
+	if len(spec.Environment) > 0 {
+		options = append(options, sandbox.WithSpecEnvironment(spec.Environment))
+	}
+	if spec.Timeout > 0 {
+		options = append(options, sandbox.WithSpecTimeout(spec.Timeout))
+	}
+	if spec.OnTimeout != "" {
+		options = append(options, sandbox.WithSpecOnTimeout(spec.OnTimeout))
 	}
 	if spec.WithoutDefaultSecrets {
 		options = append(options, sandbox.WithoutSpecAutomaticBinding())
@@ -97,10 +113,13 @@ func (a sdkAPI) Create(ctx context.Context, spec sandboxSpec) (sandboxHandle, er
 	if err != nil {
 		return nil, err
 	}
-	return sdkSandbox{created}, nil
+	return sdkSandbox{Sandbox: created}, nil
 }
 
-type sdkSandbox struct{ *sandbox.Sandbox }
+type sdkSandbox struct {
+	*sandbox.Sandbox
+	markersInEnvironment bool
+}
 
 func (s sdkSandbox) StartProcess(ctx context.Context, spec processSpec) (processHandle, error) {
 	cmd := s.Command(spec.Args[0], spec.Args[1:]...)
@@ -144,14 +163,19 @@ func (a sdkAPI) List(ctx context.Context) ([]listedSandbox, error) {
 		if err != nil {
 			return nil, err
 		}
-		listed = append(listed, sdkSandbox{found})
+		listed = append(listed, sdkSandbox{Sandbox: found, markersInEnvironment: a.markersInEnvironment})
 	}
 	return listed, nil
 }
 
 func (s sdkSandbox) CreatedAt() time.Time { return s.Info().CreatedAt }
 
-func (s sdkSandbox) Labels() map[string]string { return s.Info().Labels }
+func (s sdkSandbox) Markers() map[string]string {
+	if s.markersInEnvironment {
+		return markersFromEnvironment(s.Info().Environment)
+	}
+	return s.Info().Labels
+}
 
 func (s sdkSandbox) FindProcess(ctx context.Context, tag string) (processHandle, bool, error) {
 	var found *sandbox.Process

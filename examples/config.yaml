@@ -24,6 +24,13 @@ controller:
   # Default: no HTTP server.
   listenAddress: 127.0.0.1:9090
 
+sandboxes:
+  # Where the runner sandboxes run: cloud (the Docker cloud sandbox service) or local (the sandbox daemon of this machine).
+  # Default: cloud. Read the local sandboxes section of docs/operations.md before choosing local.
+  deployment: cloud
+  # Unix socket of the local daemon. Only valid with deployment: local; absent means the daemon's default location.
+  # socket: /path/to/sandboxd.sock
+
 pools:
   # Jobs select this pool with `runs-on: sbx-go`.
   - name: sbx-go

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -61,6 +62,42 @@ func TestStartBuildsSpecFromPool(t *testing.T) {
 	}
 	if !spec.WithoutDefaultSecrets {
 		t.Error("the default secrets of the account would be bound into the sandbox")
+	}
+}
+
+func TestStartWithoutSandboxDeadlineCreatesTheSandboxWithoutTimeLimit(t *testing.T) {
+	api := newFakeAPI()
+
+	mustStart(t, api, Options{WithoutSandboxDeadline: true}, testRequest())
+
+	if spec := api.specs[0]; spec.Timeout != 0 || spec.OnTimeout != "" {
+		t.Errorf("timeout = %v, on timeout = %q, want neither", spec.Timeout, spec.OnTimeout)
+	}
+}
+
+func TestStartWithMarkersInEnvironmentCarriesThemAsVariablesAndNoLabels(t *testing.T) {
+	api := newFakeAPI()
+
+	mustStart(t, api, Options{MarkersInEnvironment: true, Installation: "inst-1"}, testRequest())
+
+	spec := api.specs[0]
+	want := map[string]string{"SBX_GHA_POOL": "linux", "SBX_GHA_RUNNER": "runner-1", "SBX_GHA_INSTALLATION": "inst-1"}
+	if !maps.Equal(spec.Environment, want) {
+		t.Errorf("environment = %v, want %v", spec.Environment, want)
+	}
+	if len(spec.Labels) != 0 {
+		t.Errorf("labels = %v, want none", spec.Labels)
+	}
+}
+
+func TestStartByDefaultCarriesTheMarkersAsLabelsAndNoEnvironment(t *testing.T) {
+	api := newFakeAPI()
+
+	mustStart(t, api, Options{Installation: "inst-1"}, testRequest())
+
+	spec := api.specs[0]
+	if len(spec.Labels) != 3 || len(spec.Environment) != 0 {
+		t.Errorf("labels = %v, environment = %v, want three labels and no environment", spec.Labels, spec.Environment)
 	}
 }
 
@@ -192,6 +229,17 @@ func TestStartReturnsTheCreateErrorWithoutDeleting(t *testing.T) {
 	}
 }
 
+func TestStartNamesTheFieldTheServiceRefused(t *testing.T) {
+	api := newFakeAPI()
+	api.createErr = &sandbox.Error{StatusCode: 400, Code: sandbox.ErrorCodeInvalidArgument, Message: "memory exceeds the host", Details: sandbox.ErrorDetails{Field: "resources"}}
+
+	_, err := startWith(t, api, Options{}, testRequest())
+
+	if err == nil || !strings.Contains(err.Error(), "memory exceeds the host") || !strings.Contains(err.Error(), "(field resources)") {
+		t.Errorf("err = %v, want the service message and the field", err)
+	}
+}
+
 func TestStartKeepsTheJITConfigOutOfErrorsAndLogs(t *testing.T) {
 	echoed := "invalid environment " + testJITConfig
 	tests := []struct {
@@ -210,6 +258,13 @@ func TestStartKeepsTheJITConfigOutOfErrorsAndLogs(t *testing.T) {
 				a.sandbox.startErr = &sandbox.Error{StatusCode: 400, Code: sandbox.ErrorCodeInvalidArgument, Message: echoed, RequestID: "req-7"}
 			},
 			wantInError: "HTTP 400 invalid_argument (request req-7)",
+		},
+		{
+			name: "process start API error echoing it and naming a field",
+			arrange: func(a *fakeAPI) {
+				a.sandbox.startErr = &sandbox.Error{StatusCode: 400, Code: sandbox.ErrorCodeInvalidArgument, Message: echoed, Details: sandbox.ErrorDetails{Field: "env"}, RequestID: "req-8"}
+			},
+			wantInError: "HTTP 400 invalid_argument (field env) (request req-8)",
 		},
 		{
 			name:        "process start plain error echoing it",

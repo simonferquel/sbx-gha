@@ -40,7 +40,7 @@ func (s *fakeListedSandbox) Refresh(context.Context) error {
 	return nil
 }
 
-func (s *fakeListedSandbox) Labels() map[string]string {
+func (s *fakeListedSandbox) Markers() map[string]string {
 	if !s.refreshed {
 		return nil
 	}
@@ -355,22 +355,59 @@ func TestAdoptedInstanceWaitsForTheProcessToExit(t *testing.T) {
 	})
 }
 
-func TestAdoptedInstanceCountsItsTimeLimitFromTheAdoption(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sb := runnerSandbox("linux-1111aaaa", "linux")
-		sb.createdAt = time.Now().Add(-50 * time.Minute)
-		found, _ := existingWith(t, sb)
-		start := time.Now()
+func TestAdoptedInstanceCountsItsTimeLimit(t *testing.T) {
+	tests := []struct {
+		name      string
+		createdAt func() time.Time
+		wantAfter time.Duration
+	}{
+		{"from the adoption for a recent sandbox", func() time.Time { return time.Now().Add(-50 * time.Minute) }, time.Hour},
+		{"from the adoption for a sandbox created at the instant of adoption", time.Now, time.Hour},
+		{"from a job timeout after the creation for an old sandbox", func() time.Time { return time.Now().Add(-90 * time.Minute) }, 30 * time.Minute},
+		{"from the adoption when the creation is unknown", func() time.Time { return time.Time{} }, time.Hour},
+		{"at once for a sandbox older than two job timeouts", func() time.Time { return time.Now().Add(-3 * time.Hour) }, 0},
+		{"at once for a sandbox of exactly two job timeouts", func() time.Time { return time.Now().Add(-2 * time.Hour) }, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sb := runnerSandbox("linux-1111aaaa", "linux")
+				sb.createdAt = tt.createdAt()
+				found, _ := existingWith(t, sb)
+				start := time.Now()
 
-		err := found[0].Instance.Wait(context.Background())
+				err := found[0].Instance.Wait(context.Background())
 
-		if err == nil || !strings.Contains(err.Error(), "time limit") {
-			t.Fatalf("Wait error = %v, want the time limit", err)
-		}
-		if elapsed := time.Since(start); elapsed != time.Hour {
-			t.Fatalf("Wait gave up after %v, want the full job timeout of 1h from the adoption", elapsed)
-		}
-	})
+				if err == nil || !strings.Contains(err.Error(), "time limit") {
+					t.Fatalf("Wait error = %v, want the time limit", err)
+				}
+				if elapsed := time.Since(start); elapsed != tt.wantAfter {
+					t.Fatalf("Wait gave up after %v, want %v", elapsed, tt.wantAfter)
+				}
+				if polls := len(sb.process.pollTimes()); tt.wantAfter == 0 && polls != 0 {
+					t.Fatalf("polled the process %d times, want the time limit to end the wait first", polls)
+				}
+			})
+		})
+	}
+}
+
+func TestAdoptedInstanceOverItsTimeLimitIsDeletedByThePool(t *testing.T) {
+	sb := runnerSandbox("linux-1111aaaa", "linux")
+	sb.createdAt = time.Now().Add(-5 * time.Hour)
+	found, _ := existingWith(t, sb)
+
+	err := found[0].Instance.Wait(context.Background())
+	if err == nil {
+		t.Fatal("Wait = nil, want the time limit")
+	}
+	if err := found[0].Instance.Delete(context.Background()); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	if sb.deleteCalls != 1 {
+		t.Fatalf("deleteCalls = %d, want 1", sb.deleteCalls)
+	}
 }
 
 func TestAdoptedInstanceRestartsItsTimeLimitWhenTheJobStarts(t *testing.T) {
@@ -383,6 +420,19 @@ func TestAdoptedInstanceRestartsItsTimeLimitWhenTheJobStarts(t *testing.T) {
 
 	if !slices.Equal(sb.renewals, []time.Duration{time.Hour}) {
 		t.Fatalf("renewals = %v", sb.renewals)
+	}
+}
+
+func TestAdoptedInstanceWithoutSandboxDeadlineRestartsItsTimeLimitWithoutRenewing(t *testing.T) {
+	sb := runnerSandbox("linux-1111aaaa", "linux")
+	found, _ := existingConfigured(t, Options{WithoutSandboxDeadline: true}, nil, sb)
+
+	if err := found[0].Instance.JobStarted(context.Background()); err != nil {
+		t.Fatalf("JobStarted: %v", err)
+	}
+
+	if len(sb.renewals) != 0 {
+		t.Fatalf("renewals = %v, want none", sb.renewals)
 	}
 }
 

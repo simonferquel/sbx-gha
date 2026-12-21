@@ -18,6 +18,7 @@ func TestDocTagDefaultsMatchConstants(t *testing.T) {
 		want  string
 	}{
 		{"maxConcurrentCreates", fieldOf(t, Controller{}, "MaxConcurrentCreates"), fmt.Sprint(DefaultMaxConcurrentCreates)},
+		{"deployment", fieldOf(t, Sandboxes{}, "Deployment"), DeploymentCloud},
 		{"jobTimeout", fieldOf(t, Pool{}, "JobTimeout"), "6h"},
 	}
 	for _, tt := range tests {

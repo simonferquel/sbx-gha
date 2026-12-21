@@ -45,6 +45,38 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadDefaultsToCloudSandboxes(t *testing.T) {
+	cfg, err := loadString(t, minimalYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Sandboxes.Deployment != DeploymentCloud || cfg.Sandboxes.Local() {
+		t.Errorf("sandboxes = %+v, want the cloud deployment", cfg.Sandboxes)
+	}
+}
+
+func TestLoadReadsLocalSandboxes(t *testing.T) {
+	content := "sandboxes:\n  deployment: local\n  socket: /run/sandboxd.sock\n" + minimalYAML
+
+	cfg, err := loadString(t, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !cfg.Sandboxes.Local() || cfg.Sandboxes.Socket != "/run/sandboxd.sock" {
+		t.Errorf("sandboxes = %+v, want local with the socket", cfg.Sandboxes)
+	}
+}
+
+func TestLoadRefusesAnEmptyDeploymentAsItDoesAnExplicitZero(t *testing.T) {
+	_, err := loadString(t, "sandboxes:\n  deployment: \"\"\n"+minimalYAML)
+
+	if err == nil || !strings.Contains(err.Error(), "sandboxes.deployment: ") {
+		t.Fatalf("Load() = %v, want a problem at sandboxes.deployment", err)
+	}
+}
+
 func TestLoadTreatsExplicitNullAsAbsent(t *testing.T) {
 	content := strings.Replace(minimalYAML, "pools:", "controller:\n  maxConcurrentCreates:\npools:", 1) + "    jobTimeout:\n"
 

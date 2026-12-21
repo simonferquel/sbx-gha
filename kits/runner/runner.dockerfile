@@ -51,6 +51,8 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*; \
     chown -R agent:agent /home/agent
 
+# sbx 0.57.0 starts the Docker engine only for a workload image with this label, see docs/kits.md.
+LABEL com.docker.sandboxes.start-docker="true"
 ENV BASH_ENV=/etc/sandbox-persistent.sh
 USER agent
 WORKDIR /home/agent

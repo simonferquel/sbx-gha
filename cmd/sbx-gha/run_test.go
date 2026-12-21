@@ -249,3 +249,24 @@ func TestRunControllerReportsBindFailureWithoutSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestRunControllerOnLocalSandboxesNeedsNoDockerCredentialsAndReportsAnUnusableDaemon(t *testing.T) {
+	clearCredentials(t)
+	t.Setenv("SBX_GHA_GITHUB_TOKEN", "ghp")
+	socket := filepath.Join(t.TempDir(), "missing.sock")
+	config := "sandboxes:\n  deployment: local\n  socket: " + socket + "\n" + patConfig
+
+	code, _, stderr := runCommand(t, "run", "--config", writeFile(t, config))
+
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	for _, want := range []string{socket, "sbx login", "sbx policy init"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q does not contain %q", stderr, want)
+		}
+	}
+	if strings.Contains(stderr, "SBX_GHA_DOCKER") {
+		t.Errorf("stderr %q asks for Docker credentials", stderr)
+	}
+}

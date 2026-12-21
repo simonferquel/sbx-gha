@@ -285,7 +285,7 @@ func countEvents(events []Event, match func(Event) bool) int {
 // takes a job, and that the second controller then keeps one replacement warm runner.
 func runRestartScenario(ctx context.Context, t *testing.T, h *harness, binary string) {
 	settings, address := restartSettings(t)
-	configPath := writeConfig(t, h.pool, settings)
+	configPath := writeConfig(t, h.deployment, h.pool, settings)
 
 	warm, scaleSetID := warmRunnerLeftByController(ctx, t, h, binary, configPath, address)
 	second := adoptWarmRunner(ctx, t, h, binary, configPath, address, warm, scaleSetID)

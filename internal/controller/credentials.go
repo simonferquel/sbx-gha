@@ -32,13 +32,16 @@ func (c Credentials) Secrets() []string {
 }
 
 // LoadCredentials reads the credentials the configuration needs from the environment, and the GitHub App key from its file.
+// The Docker credentials are needed, and read, only by the cloud deployment: the local daemon uses its own login.
 // A variable that is empty or only whitespace counts as missing. The returned error names every missing variable and never contains a credential.
 func LoadCredentials(cfg *config.Config, getenv func(string) string) (Credentials, error) {
-	creds := Credentials{
-		DockerUsername: getenv(EnvDockerUsername),
-		DockerPAT:      getenv(EnvDockerPAT),
+	var creds Credentials
+	var required []string
+	if !cfg.Sandboxes.Local() {
+		creds.DockerUsername = getenv(EnvDockerUsername)
+		creds.DockerPAT = getenv(EnvDockerPAT)
+		required = append(required, EnvDockerUsername, EnvDockerPAT)
 	}
-	required := []string{EnvDockerUsername, EnvDockerPAT}
 	if cfg.GitHub.App == nil {
 		creds.GitHubToken = getenv(EnvGitHubToken)
 		required = append(required, EnvGitHubToken)

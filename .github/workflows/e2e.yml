@@ -17,14 +17,94 @@ permissions:
 # A newer push to a branch supersedes the older run, so a pull request never has two runs at a time. The
 # group names the branch, not the ref, so that a manual run of a branch and its pull request share it. The
 # cleanup step deletes what its own run created: the scale set, the runners, the sandboxes and the workflow
-# runs of the pool e2e-<run id>. A cancelled run still executes it; sandboxes also expire by their 10 minute
-# time limit.
+# runs of the pool e2e-<run id>, or e2e-local-<run id> for the job on local sandboxes. A cancelled run still executes it; sandboxes also expire by their 10 minute
+# time limit (the local sandbox daemon has none).
 concurrency:
   group: e2e-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
+  # The one place that decides the runner kit of both end-to-end jobs. They use the floating tag runner-latest, except
+  # for a pull request of this repository that changes kits/: that one pushes the kit it builds under an immutable
+  # candidate tag, runner-<runner version>-<short sha of the pull request head>, built and validated as the publish job
+  # of kits.yml does, so that what is tested is what main will publish. It never moves runner-latest or
+  # runner-<runner version>: only main does. Candidate tags accumulate in the Docker Hub repository.
+  kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      # Only the tag: GitHub drops a job output that contains the value of a secret, and the repository name holds
+      # the Docker Hub user name.
+      tag: ${{ steps.push.outputs.tag || steps.decide.outputs.tag }}
+      candidate: ${{ steps.decide.outputs.candidate }}
+    env:
+      KIT_REPOSITORY: docker.io/simonferquel/sbx-gha
+      KIT_TCK_VERSION: v3.0.0-m.14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide which kit the end-to-end jobs use
+        id: decide
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "tag=runner-latest" >> "$GITHUB_OUTPUT"
+          echo "candidate=false" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = pull_request ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] \
+             && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] \
+             && ! git diff --quiet "$BASE_SHA...$HEAD_SHA" -- kits; then
+            echo "candidate=true" >> "$GITHUB_OUTPUT"
+            echo "A candidate kit is pushed: this pull request changes kits/."
+          else
+            echo "No candidate kit: the end-to-end jobs use runner-latest on purpose."
+          fi
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: kit-builder
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - if: steps.decide.outputs.candidate == 'true'
+        uses: docker/sandbox-kit-spec/actions/setup-tck@7c8b7cd53acc7271184b5c66ab0acb9613df56c7 # v3.0.0-m.14
+        with:
+          version: ${{ env.KIT_TCK_VERSION }}
+          sha256: cc246acdf0343f83a4f80d54fadf889f13e193c4b907d0c6c5a84aec7a46ebd8
+      - name: Push the candidate kit under an immutable tag and validate it
+        id: push
+        if: steps.decide.outputs.candidate == 'true'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          version=$(yq '.args.runnerVersion.default' kits/runner/runner.yaml)
+          tag="runner-$version-${HEAD_SHA::7}"
+          ref="$KIT_REPOSITORY:$tag"
+          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
+            echo "The candidate tag $tag exists already: it is not overwritten."
+            digest=$(docker buildx imagetools inspect "$ref" --format '{{ .Manifest.Digest }}')
+          else
+            docker buildx build --builder kit-builder kits/runner -f kits/runner/runner.yaml \
+              --platform linux/amd64,linux/arm64 --provenance=mode=min --push \
+              --metadata-file "$RUNNER_TEMP/runner-metadata.json" -t "$ref"
+            digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/runner-metadata.json")
+          fi
+          kit-tck validate "$KIT_REPOSITORY@$digest"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   end-to-end:
+    needs: kit
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -52,6 +132,17 @@ jobs:
       - name: Build the controller
         if: steps.credentials.outputs.available == 'true'
         run: make build
+      - name: Check which kit the test runs on
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          CANDIDATE: ${{ needs.kit.outputs.candidate }}
+          KIT_TAG: ${{ needs.kit.outputs.tag }}
+        run: |
+          echo "The end-to-end test runs on the kit tag $KIT_TAG of the runner kit repository (candidate kit: $CANDIDATE)."
+          if [ -z "$KIT_TAG" ] || { [ "$CANDIDATE" = true ] && [ "$KIT_TAG" = runner-latest ]; } || { [ "$CANDIDATE" != true ] && [ "$KIT_TAG" != runner-latest ]; }; then
+            echo "::error::The kit job gave the tag '$KIT_TAG' for candidate=$CANDIDATE: refusing to test on a kit nobody chose."
+            exit 1
+          fi
       - name: Run the end-to-end test
         if: steps.credentials.outputs.available == 'true'
         timeout-minutes: 15
@@ -60,6 +151,7 @@ jobs:
           SBX_GHA_DOCKER_PAT: ${{ secrets.DOCKERHUB_TOKEN }}
           SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           SBX_GHA_E2E_BINARY: ${{ github.workspace }}/bin/sbx-gha
+          SBX_GHA_E2E_RUNNER_KIT: docker.io/simonferquel/sbx-gha:${{ needs.kit.outputs.tag }}
         run: go test -tags e2e -count=1 -timeout 14m -v -run '^TestEndToEnd$' ./internal/e2e/
       - name: Delete what the test left behind
         if: always() && steps.credentials.outputs.available == 'true'
@@ -69,3 +161,114 @@ jobs:
           SBX_GHA_DOCKER_PAT: ${{ secrets.DOCKERHUB_TOKEN }}
           SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
         run: go test -tags e2e -count=1 -timeout 3m -v -run '^TestEndToEndCleanup$' ./internal/e2e/
+
+  # The same test on the sandbox daemon of the runner itself. The Docker Hub credentials only sign the daemon in, to
+  # pull the kit, and never reach the test or the controller. The pool is named e2e-local-<run id>, so it shares
+  # no scale set, runner name or workflow run with the cloud job of the same run.
+  end-to-end-local:
+    needs: kit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOCKER_SANDBOXES_ALLOW_EXPERIMENTAL_FEATURES: "true"
+      DOCKER_SANDBOXES_FEATURE_RUNTIME_BACKEND: "true"
+      DOCKER_SANDBOXES_DISABLE_UNLEASH: "true"
+      DOCKER_CI: "true"
+      DOCKER_HOST: ""
+      SBX_VERSION: "0.57.0"
+      # sha256 of DockerSandboxes-linux-amd64-ubuntu2604.deb of the release v0.57.0 of docker/sbx-releases
+      SBX_DEB_SHA256: 788ed5b0c6f64058fe237aab0ee01c98109d6e8c8231299251bb208ba400fa1d
+    steps:
+      - name: Check for credentials
+        id: credentials
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          E2E_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] && [ -n "$E2E_GITHUB_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::End-to-end test on local sandboxes skipped: the repository secrets are not available to this pull request (a fork)."
+          fi
+      - if: steps.credentials.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.credentials.outputs.available == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the controller
+        if: steps.credentials.outputs.available == 'true'
+        run: make build
+      - name: Give the runner user access to /dev/kvm
+        if: steps.credentials.outputs.available == 'true'
+        run: |
+          sudo chmod 666 /dev/kvm
+      - name: Install sbx
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . /etc/os-release
+          if [ "$VERSION_ID" != "26.04" ]; then
+            echo "::error::The pinned sbx package is the one for Ubuntu 26.04; this runner is Ubuntu $VERSION_ID. Pin the package of that version."
+            exit 1
+          fi
+          gh release download "v$SBX_VERSION" -R docker/sbx-releases -p "DockerSandboxes-linux-amd64-ubuntu2604.deb" -D "$RUNNER_TEMP/sbx"
+          echo "$SBX_DEB_SHA256  $RUNNER_TEMP/sbx/DockerSandboxes-linux-amd64-ubuntu2604.deb" | sha256sum --check
+          sudo apt-get install -y "$RUNNER_TEMP"/sbx/*.deb
+          sbx version
+      - name: Sign the sandbox daemon in and start it
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          token="$DOCKERHUB_TOKEN"; unset DOCKERHUB_TOKEN
+          printf '%s' "$token" | sbx --no-input login --username "$DOCKERHUB_USERNAME" --password-stdin
+          sbx --no-input policy init balanced
+          sbx --no-input daemon restart
+          sleep 3
+          socket=$(sbx daemon status --format json | jq -er 'select(.status == "running") | .socket')
+          echo "SBX_GHA_E2E_SANDBOXD_SOCKET=$socket" >> "$GITHUB_ENV"
+          echo "sandbox daemon socket: $socket"
+      - name: Check which kit the test runs on
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          CANDIDATE: ${{ needs.kit.outputs.candidate }}
+          KIT_TAG: ${{ needs.kit.outputs.tag }}
+        run: |
+          echo "The end-to-end test runs on the kit tag $KIT_TAG of the runner kit repository (candidate kit: $CANDIDATE)."
+          if [ -z "$KIT_TAG" ] || { [ "$CANDIDATE" = true ] && [ "$KIT_TAG" = runner-latest ]; } || { [ "$CANDIDATE" != true ] && [ "$KIT_TAG" != runner-latest ]; }; then
+            echo "::error::The kit job gave the tag '$KIT_TAG' for candidate=$CANDIDATE: refusing to test on a kit nobody chose."
+            exit 1
+          fi
+      - name: Run the end-to-end test on local sandboxes
+        if: steps.credentials.outputs.available == 'true'
+        timeout-minutes: 15
+        env:
+          SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+          SBX_GHA_E2E_SANDBOXES: local
+          SBX_GHA_E2E_BINARY: ${{ github.workspace }}/bin/sbx-gha
+          SBX_GHA_E2E_RUNNER_KIT: docker.io/simonferquel/sbx-gha:${{ needs.kit.outputs.tag }}
+        run: go test -tags e2e -count=1 -timeout 14m -v -run '^TestEndToEnd$' ./internal/e2e/
+      - name: Delete what the test left behind
+        if: always() && steps.credentials.outputs.available == 'true'
+        timeout-minutes: 4
+        env:
+          SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+          SBX_GHA_E2E_SANDBOXES: local
+        run: go test -tags e2e -count=1 -timeout 3m -v -run '^TestEndToEndCleanup$' ./internal/e2e/
+      # The daemon starts the runner process with the JIT config in its environment: no line that mentions it is printed.
+      - name: Show the daemon log
+        if: failure() && steps.credentials.outputs.available == 'true'
+        run: |
+          log=~/.local/state/sandboxes/sandboxes/sandboxd/daemon.log
+          if [ -f "$log" ]; then
+            echo "Dropped $(grep -c -i JITCONFIG "$log" || true) lines that mention JITCONFIG."
+            grep -v -i JITCONFIG "$log" | tail -n 300
+          fi
+          true

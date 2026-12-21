@@ -1,7 +1,7 @@
 # sbx-gha
 
 sbx-gha runs a scalable fleet of ephemeral GitHub Actions self-hosted runners on
-Docker cloud sandboxes. Each runner gets its own sandbox, runs one job, and the
+Docker sandboxes, in the cloud or on the machine of the controller. Each runner gets its own sandbox, runs one job, and the
 sandbox is deleted afterwards. Runner environments are customized with sandbox
 kits.
 

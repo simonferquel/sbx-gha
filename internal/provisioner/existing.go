@@ -13,9 +13,9 @@ import (
 )
 
 // Existing finds the runner environments of a pool left by an earlier controller. A sandbox is reported
-// only when its name is the one of a runner of the pool and, once refreshed, it carries the labels
-// of this provisioner: the pool name, its own display name and, when Options.Installation is set, the
-// installation. The account holds sandboxes that have nothing to do with sbx-gha, and the name only
+// only when its name is the one of a runner of the pool and, once refreshed, it carries the markers
+// of this provisioner, which are labels or, with Options.MarkersInEnvironment, environment variables: the pool
+// name, its own display name and, when Options.Installation is set, the installation. The account holds sandboxes that have nothing to do with sbx-gha, and the name only
 // narrows the candidates. A name for which skip returns true is left out before any request is made
 // for it; skip may be nil.
 //
@@ -54,11 +54,11 @@ func (p *Provisioner) existingRunner(ctx context.Context, pool config.Pool, cand
 		return scaler.ExistingRunner{}, false, fmt.Errorf("refresh: %w", err)
 	}
 	name := candidate.DisplayName()
-	labels := candidate.Labels()
-	if labels[poolLabel] != pool.Name || labels[runnerLabel] != name {
+	markers := candidate.Markers()
+	if markers[poolLabel] != pool.Name || markers[runnerLabel] != name {
 		return scaler.ExistingRunner{}, false, nil
 	}
-	if p.opts.Installation != "" && labels[installationLabel] != p.opts.Installation {
+	if p.opts.Installation != "" && markers[installationLabel] != p.opts.Installation {
 		return scaler.ExistingRunner{}, false, nil
 	}
 
@@ -76,21 +76,37 @@ func (p *Provisioner) existingRunner(ctx context.Context, pool config.Pool, cand
 		EnvironmentID:  candidate.ID(),
 		CreatedAt:      candidate.CreatedAt(),
 		ProcessRunning: running,
-		Instance:       p.adoptedInstance(candidate, process, pool.JobTimeout, logger),
+		Instance:       p.adoptedInstance(candidate, process, pool.JobTimeout, candidate.CreatedAt(), logger),
 	}, true, nil
 }
 
-// adoptedInstance counts the time limit from now: when the job of the runner started is unknown.
-func (p *Provisioner) adoptedInstance(sb sandboxHandle, process processHandle, jobTimeout time.Duration, logger *slog.Logger) scaler.Instance {
+// adoptedInstance counts the time limit from now, because when the job of the runner started is unknown,
+// but never from later than a job timeout after the creation of the sandbox: an idle runner is replaced
+// after one job timeout, so a job started at the latest then and the sandbox lives at most two job
+// timeouts, however often the controller restarts. A sandbox already past that bound is reported as
+// over its time limit by the first wait. A sandbox that does not report its creation is counted from now.
+func (p *Provisioner) adoptedInstance(sb sandboxHandle, process processHandle, jobTimeout time.Duration, createdAt time.Time, logger *slog.Logger) scaler.Instance {
 	if process == nil {
 		return &instance{sandbox: sb, logger: logger, redact: redactor("")}
 	}
-	inst := newInstance(sb, withoutOutput{process}, jobTimeout, time.Now())
+	from := time.Now()
+	if !createdAt.IsZero() {
+		from = earliest(from, createdAt.Add(jobTimeout))
+	}
+	inst := newInstance(sb, withoutOutput{process}, jobTimeout, from)
+	inst.withoutSandboxDeadline = p.opts.WithoutSandboxDeadline
 	inst.interval = p.opts.WaitInterval
 	inst.jitter = jitterWithin(0.2)
 	inst.redact = redactor("")
 	inst.logger = logger
 	return inst
+}
+
+func earliest(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 // withoutOutput hides the output of a process whose JIT config is unknown, and so cannot be redacted.

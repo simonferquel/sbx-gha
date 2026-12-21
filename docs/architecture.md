@@ -23,8 +23,8 @@ assigned to each pool and creates or deletes sandboxes to match. It keeps no dat
    (`controller.maxConcurrentCreates`) bounds the starts in flight. The goroutine:
    - asks GitHub for a just-in-time (JIT) runner config, a single-use registration,
      for a runner named `<pool>-<8 random hex digits>`;
-   - creates a sandbox from the pool's kits, with labels, a display name
-     `<pool>-<random>`, and a server-side timeout set to delete the sandbox, as a leak guard;
+   - creates a sandbox from the pool's kits, with its markers (labels on the cloud service), a display name
+     `<pool>-<random>`, and, on the cloud service, a server-side timeout set to delete the sandbox, as a leak guard;
    - starts the runner process in the sandbox, passing the JIT config in the process
      environment only.
 4. When a runner takes a job, the controller tells its sandbox once, so that the sandbox can
@@ -54,20 +54,27 @@ arguments, because all of those are readable on the sandbox.
 
 ## Sandbox provisioner
 
-`internal/provisioner` runs each runner in a Docker cloud sandbox, through the
+`internal/provisioner` runs each runner in a Docker sandbox, through the
 [sandbox SDK](https://github.com/docker/sandbox-sdk). It is the implementation of the scaler's
-`Provisioner` and `Instance` interfaces.
+`Provisioner` and `Instance` interfaces. The sandboxes are the ones of the Docker cloud sandbox service,
+or, when the configuration says `sandboxes.deployment: local`, the ones of the sandbox daemon of the
+machine the controller runs on: the SDK offers both behind the same client, and one deployment serves all the pools
+(see [local sandboxes](operations.md#local-sandboxes)).
 
 - **Creation.** The sandbox is created from the pool's kits, in the order of the configuration with
   their arguments, and from the pool's size preset (the service default when the pool has none). Its
   display name is the runner name, and its labels are `sbx-gha-pool` (the pool name),
   `sbx-gha-runner` (the runner name) and `sbx-gha-installation`, an identifier of the GitHub target:
   the first 16 hexadecimal characters of the SHA-256 of the configured `github.url`, lower-cased and
-  without a trailing slash. The creation carries an idempotency key derived from the
+  without a trailing slash. The local daemon refuses any label set by the caller (and reports it as a refused
+  kit), so with the local deployment the sandbox carries no labels and these three values, the markers, are the
+  environment variables `SBX_GHA_POOL`, `SBX_GHA_RUNNER` and `SBX_GHA_INSTALLATION` instead; every process of the
+  sandbox, workflow jobs included, sees them, and none is secret. The creation carries an idempotency key derived from the
   runner name, so a retried request cannot create a second sandbox. The secrets that the account
   marks as default are not bound to the sandbox, because it runs workflow code.
-- **Time limit.** The sandbox has a time limit equal to the pool's `jobTimeout`, with the action
-  delete when it expires. When the runner takes a job, `JobStarted` restarts the limit to the full
+- **Time limit.** On the cloud service, the sandbox has a time limit equal to the pool's `jobTimeout`, with the action
+  delete when it expires. The local daemon has no sandbox time limit: the sandbox is created without one,
+  and `JobStarted` renews nothing. When the runner takes a job, `JobStarted` restarts the limit to the full
   `jobTimeout` from that moment, and retries temporary errors (1 second, doubling to 30 seconds) until its
   context ends, because a lost request would let the sandbox be deleted in the middle of the job. The
   service does not report the deadline back.
@@ -79,8 +86,9 @@ arguments, because all of those are readable on the sandbox.
   service deletes an unpolled sandbox within seconds of its time limit, but a sandbox whose process
   was polled every 2 or 10 seconds was deleted late (a 60 second limit: after 125 seconds) or not at
   all within 6 minutes (a 120 second limit). The sandbox's own time limit remains the guard for
-  sandboxes that no controller watches, such as after a controller crash. A `jobTimeout` of zero
-  or less enforces no deadline.
+  sandboxes that no controller watches, such as after a controller crash, on the cloud service; with local
+  sandboxes nothing guards those, and they stay until a controller adopts and deletes them. A `jobTimeout`
+  of zero or less enforces no deadline.
 - **Runner process.** The runner command (by default `/home/agent/actions-runner/run.sh` in
   `/home/agent/actions-runner`) is started as a process in the sandbox, tagged `sbx-gha-runner`, with
   the JIT config in the variable `ACTIONS_RUNNER_INPUT_JITCONFIG` of that process only. It is not in
@@ -105,9 +113,9 @@ arguments, because all of those are readable on the sandbox.
   left. The service has no prefix or label filter for sandboxes, and its list carries no labels, so the
   provisioner lists every sandbox of the account, keeps those whose display name is
   `<pool name>-<8 lowercase hex digits>`, refreshes each of them, and keeps only those that carry all three
-  labels: `sbx-gha-pool` equal to the pool name, `sbx-gha-runner` equal to their own display name, and
+  markers (labels, or the environment variables above with local sandboxes, whose other variables are ignored): `sbx-gha-pool` equal to the pool name, `sbx-gha-runner` equal to their own display name, and
   `sbx-gha-installation` equal to the one of this controller. The rule is the name pattern plus the three
-  labels, and the name is only a pre-filter: the account holds sandboxes unrelated to sbx-gha, and
+  markers, and the name is only a pre-filter: the account holds sandboxes unrelated to sbx-gha, and
   other installations of sbx-gha, which may serve a pool of the same name for another GitHub
   target. Nothing else is ever returned, so nothing else is ever deleted. The caller can pass a function
   naming the runners to skip, which are left out before any request is made for them, so that a runner
@@ -116,14 +124,20 @@ arguments, because all of those are readable on the sandbox.
   its refresh is skipped. When the listing itself fails, the error says so; when the examination of one
   sandbox fails, the others are still returned together with the error, and the failed one is left out,
   because its state is unknown. The instance of a found runner behaves like a started one, except that
-  its time limit counts from the moment of the adoption, since the start of its job is unknown, and that
-  it never logs the output of the runner process, whose JIT config the provisioner does not have and so
+  its time limit counts from the moment of the adoption, since the start of its job is unknown, but never from
+  later than `jobTimeout` after the creation of its sandbox. A warm runner is replaced after `jobTimeout`, so a
+  job starts at the latest then and may run for `jobTimeout`: the sandbox lives at most until `createdAt + 2 ×
+  jobTimeout`, however often the controller restarts, and a sandbox already past that moment when it is adopted is
+  reported over its time limit by its first wait and deleted at once. The bound does not hold for a job assigned
+  while no controller ran, to a runner that had idled past `jobTimeout`: it can be cut before it has run for
+  `jobTimeout`, where the cloud service would have deleted the sandbox at `createdAt + jobTimeout` anyway. The
+  instance also never logs the output of the runner process, whose JIT config the provisioner does not have and so
   cannot redact. A sandbox without a runner process only supports deletion.
 
 ## State
 
 There is no database. State is rebuilt from two sources: GitHub (the scale set and its
-runners) and the sandboxes that carry the controller's labels. On shutdown the controller stops starting
+runners) and the sandboxes that carry the controller's markers (labels, or environment variables on local sandboxes). On shutdown the controller stops starting
 runners and leaves the sandboxes, the runners and the scale set in place.
 
 **Adoption at start.** For each pool, once its scale set exists and before its first message session
@@ -180,7 +194,7 @@ customization mechanism.
   bounded by a limit shared by all pools.
 - Scaling relies on the job counts reported by GitHub's scale set protocol, so no webhooks
   can be missed.
-- Leak guards: the server-side sandbox timeout, plus adoption at start and the periodic orphan cleanup.
+- Leak guards: the server-side sandbox timeout (cloud service only), plus adoption at start and the periodic orphan cleanup.
 - One active controller per scale set. High availability means restarting fast and
   reconciling; horizontal scale means splitting pools across controller instances.
 
@@ -195,8 +209,12 @@ customization mechanism.
   the output of a runner that failed.
 - Two controllers serving the same pool of the same GitHub target are not supported: they would fight
   over the same runners, and the one that does not track a runner treats it as an orphan after
-  15 minutes. The same pool name on different GitHub targets is safe, because the installation label
+  15 minutes. The same pool name on different GitHub targets is safe, because the installation marker
   keeps their sandboxes apart.
+- Local sandboxes carry no labels, because the daemon refuses them; the markers are environment variables that the jobs
+  can read. Local sandboxes have no server-side deadline, do not check the total capacity of the host (`maxRunners` is the only
+  guard), refuse a size larger than the host, and need pool names that are valid hostnames. The sandboxes of a controller
+  that never comes back stay until they are deleted by hand. See [operations](operations.md#what-differs-from-the-cloud-service).
 - Not in the first version: several controller replicas per pool, macOS and Windows runners,
   shared build caches between runners, a hosted UI.
 - Not yet measured: the time from job queued to runner ready, expected to be dominated by
@@ -216,4 +234,5 @@ customization mechanism.
 | Further failure handling | not started |
 | Base runner kit ([kits](kits.md)) | built, validated and smoke-tested in CI; jobs run on it through the end-to-end test (shell steps, `docker run`, `docker build`, `sudo`, and common actions: checkout, setup-go, cache, upload-artifact, a container action) |
 | End-to-end test ([development](development.md#end-to-end-test)) | done: a real job, two at once, and a controller restart whose successor adopts the warm runner and runs a job on it, on sandbox runners; runs on pull requests that touch the code |
+| Local sandboxes (`sandboxes.deployment: local`) | done: unit-tested against a fake daemon on a Unix socket, including the SDK path, and the end-to-end test (a job with Docker steps, two jobs at once, a restart with adoption) passes in CI on a real `sbx` 0.57.0 daemon on an Ubuntu runner; not run on Windows, nor with the orphan cleanup, see [operations](operations.md#what-was-verified) |
 | Observability | done: logs on stderr in text or JSON, `/healthz`, `/readyz` and Prometheus `/metrics` on an optional address, see [operations](operations.md#http-endpoints) |

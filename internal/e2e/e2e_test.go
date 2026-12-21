@@ -27,7 +27,7 @@ import (
 // testBudget, shutdownTimeout and cleanupTimeout add up to less than the 14 minutes of go test -timeout in the workflow:
 // when go test times out it panics and runs no t.Cleanup.
 const (
-	runnerKit          = "docker.io/simonferquel/sbx-gha:runner-latest"
+	defaultRunnerKit   = "docker.io/simonferquel/sbx-gha:runner-latest"
 	testBudget         = 10 * time.Minute
 	poolStartTimeout   = 90 * time.Second
 	jobTimeLimit       = 8 * time.Minute
@@ -44,12 +44,89 @@ type credentials struct {
 	dockerUsername, dockerPAT, githubToken string
 }
 
-func credentialsOrSkip(t *testing.T) credentials {
+// sandboxDeployment is where the run's sandboxes live: SBX_GHA_E2E_SANDBOXES is cloud (the default) or local,
+// and SBX_GHA_E2E_SANDBOXD_SOCKET names the socket of the local daemon when it is not at its default location.
+type sandboxDeployment struct {
+	local  bool
+	socket string
+}
+
+func deploymentFromEnv(t *testing.T) sandboxDeployment {
+	t.Helper()
+	deployment := sandboxDeployment{socket: os.Getenv("SBX_GHA_E2E_SANDBOXD_SOCKET")}
+	switch value := os.Getenv("SBX_GHA_E2E_SANDBOXES"); value {
+	case "", config.DeploymentCloud:
+	case config.DeploymentLocal:
+		deployment.local = true
+	default:
+		t.Fatalf("SBX_GHA_E2E_SANDBOXES must be cloud or local, got %q", value)
+	}
+	if deployment.socket != "" && !deployment.local {
+		t.Fatal("SBX_GHA_E2E_SANDBOXD_SOCKET is only used with SBX_GHA_E2E_SANDBOXES=local")
+	}
+	return deployment
+}
+
+func (d sandboxDeployment) client(t *testing.T, creds credentials) *sandbox.Client {
+	t.Helper()
+	if !d.local {
+		client, err := sandbox.NewCloudClient(sandbox.PATAuth(creds.dockerUsername, creds.dockerPAT))
+		if err != nil {
+			t.Fatalf("NewCloudClient: %v", err)
+		}
+		return client
+	}
+	var options []sandbox.LocalOption
+	if d.socket != "" {
+		options = append(options, sandbox.WithLocalSocketPath(d.socket))
+	}
+	client, err := sandbox.NewLocalClient(options...)
+	if err != nil {
+		t.Fatalf("NewLocalClient: %v", err)
+	}
+	return client
+}
+
+// runnerKit is the kit the pool runs, runner-latest unless CI tests a candidate kit through SBX_GHA_E2E_RUNNER_KIT.
+func runnerKit() string {
+	if kit := os.Getenv("SBX_GHA_E2E_RUNNER_KIT"); kit != "" {
+		return kit
+	}
+	return defaultRunnerKit
+}
+
+// poolPrefix keeps the pools, scale sets and runner names of a cloud run and of a local run of the same CI run apart.
+func (d sandboxDeployment) poolPrefix() string {
+	if d.local {
+		return "e2e-local-"
+	}
+	return "e2e-"
+}
+
+// configSection is the sandboxes section of the controller configuration.
+func (d sandboxDeployment) configSection() string {
+	if !d.local {
+		return ""
+	}
+	section := "sandboxes:\n  deployment: local\n"
+	if d.socket != "" {
+		section += "  socket: " + d.socket + "\n"
+	}
+	return section
+}
+
+func credentialsOrSkip(t *testing.T, deployment sandboxDeployment) credentials {
 	t.Helper()
 	creds := credentials{
 		dockerUsername: os.Getenv("SBX_GHA_DOCKER_USERNAME"),
 		dockerPAT:      os.Getenv("SBX_GHA_DOCKER_PAT"),
 		githubToken:    os.Getenv("SBX_GHA_GITHUB_TOKEN"),
+	}
+	if deployment.local {
+		if creds.githubToken == "" {
+			t.Skip("SBX_GHA_GITHUB_TOKEN must be set")
+		}
+		return creds
 	}
 	if creds.dockerUsername == "" || creds.dockerPAT == "" || creds.githubToken == "" {
 		t.Skip("SBX_GHA_DOCKER_USERNAME, SBX_GHA_DOCKER_PAT and SBX_GHA_GITHUB_TOKEN must all be set")
@@ -73,26 +150,24 @@ func runID(t *testing.T, cleaning bool) string {
 }
 
 type harness struct {
-	t         *testing.T
-	creds     credentials
-	pool      string
-	github    *githubAPI
-	sandboxes *poolSandboxes
+	t          *testing.T
+	creds      credentials
+	deployment sandboxDeployment
+	pool       string
+	github     *githubAPI
+	sandboxes  *poolSandboxes
 }
 
 func newHarness(t *testing.T, cleaning bool) *harness {
 	t.Helper()
-	creds := credentialsOrSkip(t)
-	pool := "e2e-" + runID(t, cleaning)
+	deployment := deploymentFromEnv(t)
+	creds := credentialsOrSkip(t, deployment)
+	pool := deployment.poolPrefix() + runID(t, cleaning)
 	if len(pool) > config.MaxPoolNameLength {
 		t.Fatalf("pool name %q is longer than %d characters", pool, config.MaxPoolNameLength)
 	}
-	client, err := sandbox.NewCloudClient(sandbox.PATAuth(creds.dockerUsername, creds.dockerPAT))
-	if err != nil {
-		t.Fatalf("NewCloudClient: %v", err)
-	}
 	t.Logf("pool: %s", pool)
-	return &harness{t: t, creds: creds, pool: pool, github: newGitHubAPI(creds.githubToken), sandboxes: newPoolSandboxes(client, pool)}
+	return &harness{t: t, creds: creds, deployment: deployment, pool: pool, github: newGitHubAPI(creds.githubToken), sandboxes: newPoolSandboxes(deployment.client(t, creds), pool, deployment.local)}
 }
 
 func (h *harness) in(t *testing.T) *harness {
@@ -260,7 +335,7 @@ type controllerSettings struct {
 	listenAddress string
 }
 
-func writeConfig(t *testing.T, pool string, settings controllerSettings) string {
+func writeConfig(t *testing.T, deployment sandboxDeployment, pool string, settings controllerSettings) string {
 	t.Helper()
 	controllerSection := ""
 	if settings.listenAddress != "" {
@@ -268,7 +343,7 @@ func writeConfig(t *testing.T, pool string, settings controllerSettings) string 
 	}
 	content := fmt.Sprintf(`github:
   url: %s
-%spools:
+%s%spools:
   - name: %s
     kits:
       - %s
@@ -276,7 +351,7 @@ func writeConfig(t *testing.T, pool string, settings controllerSettings) string 
     minRunners: %d
     maxRunners: 2
     jobTimeout: 10m
-`, e2eRepoURL, controllerSection, pool, runnerKit, settings.minRunners)
+`, e2eRepoURL, controllerSection, deployment.configSection(), pool, runnerKit(), settings.minRunners)
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("writing the configuration: %v", err)
@@ -483,7 +558,7 @@ func (h *harness) waitSandboxGone(ctx context.Context, name string, timeout time
 func TestEndToEnd(t *testing.T) {
 	h := newHarness(t, false)
 	binary := controllerBinary(t)
-	configPath := writeConfig(t, h.pool, controllerSettings{})
+	configPath := writeConfig(t, h.deployment, h.pool, controllerSettings{})
 	t.Cleanup(h.runCleanup)
 
 	ctx, cancel := context.WithTimeout(t.Context(), testBudget)
