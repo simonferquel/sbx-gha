@@ -33,7 +33,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      ref: ${{ steps.push.outputs.ref || steps.decide.outputs.ref }}
+      # Only the tag: GitHub drops a job output that contains the value of a secret, and the repository name holds
+      # the Docker Hub user name.
+      tag: ${{ steps.push.outputs.tag || steps.decide.outputs.tag }}
     env:
       KIT_REPOSITORY: docker.io/simonferquel/sbx-gha
       KIT_TCK_VERSION: v3.0.0-m.14
@@ -52,7 +54,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          echo "ref=$KIT_REPOSITORY:runner-latest" >> "$GITHUB_OUTPUT"
+          echo "tag=runner-latest" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = pull_request ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] \
              && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] \
              && ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- kits; then
@@ -82,18 +84,19 @@ jobs:
         run: |
           set -euo pipefail
           version=$(yq '.args.runnerVersion.default' kits/runner/runner.yaml)
-          tag="$KIT_REPOSITORY:runner-$version-${HEAD_SHA::7}"
-          if docker buildx imagetools inspect "$tag" > /dev/null 2>&1; then
+          tag="runner-$version-${HEAD_SHA::7}"
+          ref="$KIT_REPOSITORY:$tag"
+          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
             echo "The candidate tag $tag exists already: it is not overwritten."
-            digest=$(docker buildx imagetools inspect "$tag" --format '{{ .Manifest.Digest }}')
+            digest=$(docker buildx imagetools inspect "$ref" --format '{{ .Manifest.Digest }}')
           else
             docker buildx build --builder kit-builder kits/runner -f kits/runner/runner.yaml \
               --platform linux/amd64,linux/arm64 --provenance=mode=min --push \
-              --metadata-file "$RUNNER_TEMP/runner-metadata.json" -t "$tag"
+              --metadata-file "$RUNNER_TEMP/runner-metadata.json" -t "$ref"
             digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/runner-metadata.json")
           fi
           kit-tck validate "$KIT_REPOSITORY@$digest"
-          echo "ref=$tag" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   end-to-end:
     needs: kit
@@ -132,7 +135,7 @@ jobs:
           SBX_GHA_DOCKER_PAT: ${{ secrets.DOCKERHUB_TOKEN }}
           SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           SBX_GHA_E2E_BINARY: ${{ github.workspace }}/bin/sbx-gha
-          SBX_GHA_E2E_RUNNER_KIT: ${{ needs.kit.outputs.ref }}
+          SBX_GHA_E2E_RUNNER_KIT: docker.io/simonferquel/sbx-gha:${{ needs.kit.outputs.tag }}
         run: go test -tags e2e -count=1 -timeout 14m -v -run '^TestEndToEnd$' ./internal/e2e/
       - name: Delete what the test left behind
         if: always() && steps.credentials.outputs.available == 'true'
@@ -223,7 +226,7 @@ jobs:
           SBX_GHA_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
           SBX_GHA_E2E_SANDBOXES: local
           SBX_GHA_E2E_BINARY: ${{ github.workspace }}/bin/sbx-gha
-          SBX_GHA_E2E_RUNNER_KIT: ${{ needs.kit.outputs.ref }}
+          SBX_GHA_E2E_RUNNER_KIT: docker.io/simonferquel/sbx-gha:${{ needs.kit.outputs.tag }}
         run: go test -tags e2e -count=1 -timeout 14m -v -run '^TestEndToEnd$' ./internal/e2e/
       - name: Delete what the test left behind
         if: always() && steps.credentials.outputs.available == 'true'
