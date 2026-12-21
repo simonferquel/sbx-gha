@@ -60,6 +60,9 @@ func (g *githubAPI) repoPath(format string, args ...any) string {
 	return "/repos/" + e2eRepository + fmt.Sprintf(format, args...)
 }
 
+// errConflict wraps the 409 answers of the API.
+var errConflict = errors.New("conflict")
+
 func (g *githubAPI) do(ctx context.Context, method, path string, body, into any) error {
 	var payload io.Reader
 	if body != nil {
@@ -90,7 +93,11 @@ func (g *githubAPI) do(ctx context.Context, method, path string, body, into any)
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(content, &failure)
-		return fmt.Errorf("%s %s: %s: %s", method, path, response.Status, failure.Message)
+		err := fmt.Errorf("%s %s: %s: %s", method, path, response.Status, failure.Message)
+		if response.StatusCode == http.StatusConflict {
+			err = fmt.Errorf("%w: %w", errConflict, err)
+		}
+		return err
 	}
 	if into == nil {
 		return nil
@@ -153,8 +160,14 @@ func (g *githubAPI) jobs(ctx context.Context, runID int64) ([]workflowJob, error
 	return page.Jobs, err
 }
 
+// cancelRun cancels a run. A run that is not in progress any more, which the API answers with a conflict,
+// is not an error: it is the state a cancellation aims at.
 func (g *githubAPI) cancelRun(ctx context.Context, id int64) error {
-	return g.do(ctx, http.MethodPost, g.repoPath("/actions/runs/%d/cancel", id), nil, nil)
+	err := g.do(ctx, http.MethodPost, g.repoPath("/actions/runs/%d/cancel", id), nil, nil)
+	if errors.Is(err, errConflict) {
+		return nil
+	}
+	return err
 }
 
 func (g *githubAPI) listRunners(ctx context.Context) ([]repoRunner, error) {
