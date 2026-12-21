@@ -205,11 +205,15 @@ Lint and vet skip tagged files unless given the tag: use `go vet -tags e2e` and 
 ### Running it on local sandboxes
 
 Set `SBX_GHA_E2E_SANDBOXES=local` to run the test on the sandbox daemon of your machine instead of the cloud service
-(the default, `cloud`, is the only value CI uses). The configuration the test writes then has the `sandboxes` section,
+(the default is `cloud`; CI runs both). The configuration the test writes then has the `sandboxes` section,
 and its own inspection and cleanup of sandboxes use a local client. The Docker variables are not needed; only
 `SBX_GHA_GITHUB_TOKEN` is. `SBX_GHA_E2E_SANDBOXD_SOCKET` names the socket of the daemon when it is not at its default
 location. The daemon must meet the [prerequisites](operations.md#prerequisites). A value other than `cloud` or `local`,
-or a socket without `local`, fails the test. This path was added without a run on a real daemon.
+or a socket without `local`, fails the test. The job is the same as on the cloud service, with its Docker steps, so the
+kit of the pool must have an engine: with sbx 0.57.0, the runner kit of this repository, which carries the label that makes sbx start
+it (`runner-latest` has it once the change that added it is on `main` and published), see
+[kits](kits.md#the-docker-engine-on-local-sandboxes). `SBX_GHA_E2E_RUNNER_KIT` names another kit reference than
+`runner-latest`; CI sets it for a pull request that changes the kit.
 
 ### In CI
 
@@ -220,3 +224,22 @@ and the cleanup, never to the whole job. A pull request from a fork has no acces
 The concurrency group is the branch, so a pull request never has two runs at once: a newer push cancels the older run, and the
 cleanup step of the cancelled run still executes. The run id and attempt of the workflow name the pool, so runs of different
 pull requests do not touch each other's resources.
+
+The workflow has three jobs:
+
+- `kit` decides which kit both end-to-end jobs use, and says so in its log: `runner-latest`, on purpose, except for a pull
+  request of this repository that changes `kits/`. For that one it builds the kit as the publish job of `kits.yml` does and
+  pushes it to Docker Hub under an immutable candidate tag, `runner-<version>-<short sha of the pull request head>`, with the same
+  secrets, so the test runs on the kit the pull request changes. It never moves `runner-latest` or `runner-<version>`, which only `main`
+  moves, and it does not overwrite an existing candidate tag. Candidate tags accumulate in the Docker Hub repository. The kit reaches the jobs as a tag,
+  because GitHub drops a job output that contains the value of a secret, and the repository name holds the Docker Hub user name.
+  Each end-to-end job prints the tag it runs on and fails before the test when the tag is empty or does not match the decision of `kit`.
+- `end-to-end` runs the test on the cloud service, with the Docker credentials as above.
+- `end-to-end-local` runs the same test on a local sandbox daemon installed on the runner, `SBX_GHA_E2E_SANDBOXES=local`. It
+  downloads the package of a pinned `sbx` release (0.57.0, its sha256 checked, for Ubuntu 26.04: the job fails with a message when
+  `ubuntu-latest` is another version), makes `/dev/kvm` accessible, signs the daemon in with the Docker Hub credentials, read from
+  the environment of that one step and given on standard input and never passed to the test, runs `sbx policy init balanced` and
+  starts the daemon with the two environment variables that turn the Runtime backend on, see
+  [operations](operations.md#prerequisites). The pool is named `e2e-local-<run id>`, the cloud one `e2e-<run id>`, so that the two
+  jobs of one run share no scale set, runner name or workflow run. The cleanup step deletes the sandboxes of the
+  run, whether the test passed or not, and the log of the daemon is printed when the job fails.

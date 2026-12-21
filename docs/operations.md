@@ -150,6 +150,10 @@ from the sources of its `kit.allowedSources` setting, which defaults to `docker.
   limit was the memory the sandboxes actually used, not a check: the host died when 14 sandboxes each held about
   1.5 GB. When the daemon is out of capacity to execute a process it answers `429`, which makes the start fail and
   retry after a delay.
+- **The Docker engine** of a local sandbox is started by sbx 0.57.0 only for a workload image that carries the label
+  `com.docker.sandboxes.start-docker="true"`, which the runner kit of this repository has. A kit without it gives a sandbox with no
+  engine: `docker run`, `docker build` and container actions fail, and a workflow with a `docker://` step fails in "Set up
+  job". See [kits](kits.md#the-docker-engine-on-local-sandboxes) for what was observed.
 - **No labels.** The daemon refuses any label set by the caller when a sandbox is created, and reports the refusal as an
   invalid `kits` field (HTTP 400). The three markers that identify a runner sandbox, which are labels on the cloud
   service, are environment variables of the sandbox here: `SBX_GHA_POOL` (the pool name), `SBX_GHA_RUNNER` (the runner
@@ -165,12 +169,22 @@ from the sources of its `kit.allowedSources` setting, which defaults to `docker.
 
 ### What was verified
 
-The behaviour above comes from the SDK and from the daemon as established outside this repository; the tests of this
-repository run against a fake daemon, a Unix socket server in the SDK tests that serves the
-features of a local `sandboxd` 0.57.0. They show that the SDK creates the sandbox without `timeout_seconds` and
-`on_timeout`, sends no credential, that the start-up check names the socket, and the configuration rules. The
-[end-to-end test](development.md#running-it-on-local-sandboxes) can run on a local daemon but was not run
-as part of this change. Nothing here was exercised against a real daemon, or on Windows.
+On 2026-12-21, in CI, on a GitHub-hosted `ubuntu-latest` runner (Ubuntu 26.04, 4 CPUs, about 16 GiB) with `sbx` 0.57.0
+(`v0.57.0`, build 49778848696.1, the package `DockerSandboxes-linux-amd64-ubuntu2604.deb` of docker/sbx-releases), installed and
+started as in the recipe above, the [end-to-end test](development.md#end-to-end-test) passed on local sandboxes: a job, two jobs at
+once, and a controller restart whose successor adopted the warm runner by its environment markers and ran a job on it, then
+the cleanup, which finds the sandboxes of the run by the same markers. The jobs ran the same workflow as on the cloud service,
+`docker run`, `docker build` and a container action included, on the runner kit with the label that makes sbx start the Docker
+engine, see [kits](kits.md#the-docker-engine-on-local-sandboxes). Each pool had `size: small` and two runners at most. The
+same CI run passed on the cloud service.
+
+What that run did not exercise: the orphan cleanup, a controller that is killed, several pools, a size larger than the host,
+the `429` of a daemon out of capacity, a daemon restart (the idempotency keys and the process records it loses), a local
+sandbox whose process cannot be found, a restrictive policy of the daemon, an arm64 host, and anything on Windows, where the named pipe of
+the daemon is handled by the SDK and was never run. The size, capacity and label behaviours above were observed on the same
+CI hosts with `sbx` 0.57.0 by raw requests to the daemon, outside the test. The unit tests run against a fake daemon, a Unix
+socket server that serves the features of a local `sandboxd` 0.57.0; they cover the SDK path (no `timeout_seconds`,
+no `on_timeout`, no label, the markers in the environment, no credential), the start-up check and the configuration rules.
 
 ## Choosing the pool in a workflow
 

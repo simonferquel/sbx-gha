@@ -36,6 +36,7 @@ jobs:
       # Only the tag: GitHub drops a job output that contains the value of a secret, and the repository name holds
       # the Docker Hub user name.
       tag: ${{ steps.push.outputs.tag || steps.decide.outputs.tag }}
+      candidate: ${{ steps.decide.outputs.candidate }}
     env:
       KIT_REPOSITORY: docker.io/simonferquel/sbx-gha
       KIT_TCK_VERSION: v3.0.0-m.14
@@ -55,10 +56,14 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           echo "tag=runner-latest" >> "$GITHUB_OUTPUT"
+          echo "candidate=false" >> "$GITHUB_OUTPUT"
           if [ "$EVENT" = pull_request ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ] \
              && [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ] \
              && ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- kits; then
             echo "candidate=true" >> "$GITHUB_OUTPUT"
+            echo "A candidate kit is pushed: this pull request changes kits/."
+          else
+            echo "No candidate kit: the end-to-end jobs use runner-latest on purpose."
           fi
       - if: steps.decide.outputs.candidate == 'true'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -127,6 +132,17 @@ jobs:
       - name: Build the controller
         if: steps.credentials.outputs.available == 'true'
         run: make build
+      - name: Check which kit the test runs on
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          CANDIDATE: ${{ needs.kit.outputs.candidate }}
+          KIT_TAG: ${{ needs.kit.outputs.tag }}
+        run: |
+          echo "The end-to-end test runs on the kit tag $KIT_TAG of the runner kit repository (candidate kit: $CANDIDATE)."
+          if [ -z "$KIT_TAG" ] || { [ "$CANDIDATE" = true ] && [ "$KIT_TAG" = runner-latest ]; } || { [ "$CANDIDATE" != true ] && [ "$KIT_TAG" != runner-latest ]; }; then
+            echo "::error::The kit job gave the tag '$KIT_TAG' for candidate=$CANDIDATE: refusing to test on a kit nobody chose."
+            exit 1
+          fi
       - name: Run the end-to-end test
         if: steps.credentials.outputs.available == 'true'
         timeout-minutes: 15
@@ -219,6 +235,17 @@ jobs:
           socket=$(sbx daemon status --format json | jq -er 'select(.status == "running") | .socket')
           echo "SBX_GHA_E2E_SANDBOXD_SOCKET=$socket" >> "$GITHUB_ENV"
           echo "sandbox daemon socket: $socket"
+      - name: Check which kit the test runs on
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          CANDIDATE: ${{ needs.kit.outputs.candidate }}
+          KIT_TAG: ${{ needs.kit.outputs.tag }}
+        run: |
+          echo "The end-to-end test runs on the kit tag $KIT_TAG of the runner kit repository (candidate kit: $CANDIDATE)."
+          if [ -z "$KIT_TAG" ] || { [ "$CANDIDATE" = true ] && [ "$KIT_TAG" = runner-latest ]; } || { [ "$CANDIDATE" != true ] && [ "$KIT_TAG" != runner-latest ]; }; then
+            echo "::error::The kit job gave the tag '$KIT_TAG' for candidate=$CANDIDATE: refusing to test on a kit nobody chose."
+            exit 1
+          fi
       - name: Run the end-to-end test on local sandboxes
         if: steps.credentials.outputs.available == 'true'
         timeout-minutes: 15

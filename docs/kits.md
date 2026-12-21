@@ -50,7 +50,7 @@ path, that user and that behaviour.
 | `sbx@1` | It is a workload for the sandbox runtime. |
 | `long-running@1` (required) | The controller starts the runner with no interactive session attached, and the sandbox must not stop because of that. |
 | `network-policy@1` with `runtime.allow: ["**"]` | CI jobs reach arbitrary hosts (package registries, GitHub, container registries), so the runtime policy allows all egress. The kit declares no install-time policy because it has no install hooks. Per the kit specification, a new allow entry is a widening that the runtime may require approval for. |
-| `dockerd@1` (optional) | Asks a runtime that supports it to start and manage the Docker engine. Never declare it as required: the cloud sandbox service refuses a kit that requires it, see below. |
+| `dockerd@1` (optional) | Asks a runtime that supports it to start and manage the Docker engine. Never declare it as required: the cloud sandbox service refuses a kit that requires it, see below. sbx 0.57.0 skips it, see [the Docker engine](#the-docker-engine-on-local-sandboxes). |
 
 ## Customizing a pool
 
@@ -179,9 +179,32 @@ OCI references to version 3 kits; a bare `docker.io/...` reference works. It pul
 `kit.allowedSources` setting, which defaults to `docker.io/` and `dhi.io/`, and with its own `sbx login`: the controller
 gives it no credential. See [local sandboxes](operations.md#local-sandboxes).
 
+### The Docker engine on local sandboxes
+
+The image of the runner kit carries the label `com.docker.sandboxes.start-docker="true"`. Observed on sbx 0.57.0: a local
+sandbox created from the kit without the label has no Docker engine, `/var/run/docker.sock` is absent, and `docker run`,
+`docker build` and container actions fail; a workflow that has a `docker://` step fails in "Set up job" even when that
+step is skipped, because the runner pulls the image of every container action before the first step. With the label, the
+same jobs pass, see below. From the sbx source (read, not run): 0.57.0 does not implement the kit capability `dockerd@1`,
+so the optional entry of the runner kit is skipped, and the engine is started only for a workload image that carries the
+label, which is the transition mechanism the kit specification describes for `dockerd@1`. Builds that include
+docker/sandboxes#11047 start the engine from the capability alone. An observation on a pre-release build, not a promise about
+the next release: the full end-to-end job also passed on the nightly build `0.57.0+2608~g77e637eaff` (commit 77e637e),
+with the published kit as it was before the label.
+
+A workload kit of your own that is built `FROM` the runner image inherits the label, as images inherit labels (not tried). A
+workload that is not built from it must set the label on its image to have an engine on local sandboxes with 0.57.0. What the
+cloud service does with the label is not known: it admitted the labelled kit and the cloud end-to-end job passed on it, and the
+engine worked there before the label existed.
+
+What the local end-to-end job checked on sbx 0.57.0 with the labelled kit, on 2026-12-21: `docker run --rm hello-world`,
+`docker build` of a two-line Dockerfile, the container action `docker://alpine`, `sudo -n true`, and the steps with
+`actions/checkout`, `actions/setup-go`, `actions/cache` and `actions/upload-artifact`.
+
 ## Not yet verified
 
-- The base runner kit on a local sandbox daemon: nothing in this repository ran it there.
+- The base runner kit on a local sandbox daemon beyond what the end-to-end job runs: arm64, a restrictive network
+  policy of the daemon (the job ran with the policy `balanced`), a job that uses `services:` or a job-level `container:`.
 - Architectures other than amd64.
 - Whether the bundled Node runtime of the runner trusts a proxy CA on an account that intercepts TLS (a restrictive
   network policy): the JavaScript actions of the end-to-end job made HTTPS requests successfully, but on an account whose
@@ -207,7 +230,8 @@ These targets are not part of `make verify`, because Docker is not available eve
 
 The kit is published: `runner-latest`, `runner-2.339.1` and an immutable `runner-2.339.1-<short sha>` exist on
 Docker Hub (`runner-latest` and `runner-2.339.1` point to the same image index; checked on 2026-12-18 with `docker buildx imagetools inspect` and the Docker Hub tag list),
-and the [end-to-end test](development.md#end-to-end-test) runs its jobs on `runner-latest`.
+and the [end-to-end test](development.md#end-to-end-test) runs its jobs on `runner-latest`, or on a candidate tag for a pull request that
+changes the kit (below).
 
 `.github/workflows/kits.yml` builds, validates and smoke-tests the kit on pull requests that touch
 `kits/`, natively on amd64 and arm64. A further pull-request job builds the kit for both platforms
@@ -221,5 +245,13 @@ On pushes to `main` that touch `kits/`, and on manual runs, the publish job uses
 2. Runs `kit-tck validate` on the pushed digest.
 3. Points `runner-<version>` and `runner-latest` at that same digest, without rebuilding, and validates the result.
 
-The floating tags therefore never move to an image that failed validation. The publish job fails with an
+The floating tags therefore never move to an image that failed validation.
+
+A pull request of this repository that changes `kits/` also pushes the kit, but only under a **candidate tag**, so that the
+[end-to-end test](development.md#in-ci) runs on the kit it changes, which `main` has not published yet. The `kit` job of
+`.github/workflows/e2e.yml` does it, with the same secrets and the same build as the publish job: both platforms, then
+`kit-tck validate` on the pushed digest. The tag is `runner-<version>-<short sha of the pull request head>`, in the
+publish job's scheme, and an existing tag is not overwritten. It never moves `runner-latest` or `runner-<version>`: only
+`main` does. A pull request from a fork, which has no secrets, pushes nothing and the test runs on `runner-latest`. Candidate tags
+accumulate in the Docker Hub repository; nothing deletes them. The publish job fails with an
 error naming the missing secret when either is not set.
